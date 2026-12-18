@@ -1,0 +1,15 @@
+.env
+**/.env
+backend/.env
+venv/
+**/venv/
+backend/venv/
+*.db
+**/*.db
+backend/*.db
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+mobile/build/
+mobile/.dart_tool/
