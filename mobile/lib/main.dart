@@ -18,35 +18,49 @@ void main() {
   runApp(const GlideApp());
 }
 
+class _GlideColors {
+  static const Color bg = Color(0xFF0A0D14);
+  static const Color dockBg = Color(0xFF0E121B);
+  static const Color surface = Color(0xFF131722);
+  static const Color surfaceRaised = Color(0xFF1A2030);
+  static const Color border = Color(0xFF252D40);
+  static const Color borderSubtle = Color(0xFF1D2436);
+  static const Color textPrimary = Color(0xFFF8FAFC);
+  static const Color textSecondary = Color(0xFF94A3B8);
+  static const Color accent = Color(0xFF38BDF8);
+  static const Color accentDarkText = Color(0xFF04131E);
+  static const Color success = Color(0xFF34D399);
+  static const Color warning = Color(0xFFF59E0B);
+  static const Color danger = Color(0xFFEF4444);
+  static const Color violet = Color(0xFFA78BFA);
+}
+
 class GlideApp extends StatelessWidget {
   const GlideApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const bgDark = Color(0xFF07090E);
-    const surfaceDark = Color(0xFF111622);
-    const accentCyan = Color(0xFF22D3EE);
-
     return MaterialApp(
       title: 'Glide AI',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: bgDark,
+        scaffoldBackgroundColor: _GlideColors.bg,
         colorScheme: const ColorScheme.dark(
-          primary: accentCyan,
-          onPrimary: Color(0xFF03131A),
-          secondary: Color(0xFF34D399),
+          primary: _GlideColors.accent,
+          onPrimary: _GlideColors.accentDarkText,
+          secondary: _GlideColors.success,
           onSecondary: Color(0xFF031A11),
-          surface: surfaceDark,
-          onSurface: Color(0xFFF8FAFC),
-          error: Color(0xFFEF4444),
+          surface: _GlideColors.surface,
+          onSurface: _GlideColors.textPrimary,
+          error: _GlideColors.danger,
           onError: Colors.white,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF0B0F19),
-          foregroundColor: Color(0xFFF8FAFC),
+          backgroundColor: _GlideColors.bg,
+          foregroundColor: _GlideColors.textPrimary,
           elevation: 0,
+          scrolledUnderElevation: 0,
         ),
       ),
       home: const GlideHomeScreen(),
@@ -723,15 +737,19 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
         context: context,
         builder: (BuildContext dialogContext) {
           return AlertDialog(
-            backgroundColor: const Color(0xFF111622),
+            backgroundColor: _GlideColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: _GlideColors.border),
+            ),
             title: Semantics(
               header: true,
               child: const Text(
                 'Backend Server URL',
                 style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: _GlideColors.textPrimary,
                 ),
               ),
             ),
@@ -741,30 +759,42 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
               children: <Widget>[
                 const Text(
                   'Enter your local or Render HTTPS backend URL.',
-                  style: TextStyle(fontSize: 14, color: Color(0xFFCBD5E1)),
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: _GlideColors.textSecondary,
+                  ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Semantics(
                   textField: true,
                   label: 'Backend server URL',
                   child: TextField(
                     controller: controller,
                     keyboardType: TextInputType.url,
-                    style: const TextStyle(fontSize: 15, color: Colors.white),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: _GlideColors.textPrimary,
+                    ),
                     decoration: InputDecoration(
                       hintText: 'https://your-service.onrender.com',
-                      hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                      hintStyle: const TextStyle(
+                        color: _GlideColors.textSecondary,
+                      ),
                       filled: true,
-                      fillColor: const Color(0xFF07090E),
+                      fillColor: _GlideColors.bg,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: Color(0xFF334155)),
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: _GlideColors.border),
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(
-                          color: Color(0xFF22D3EE),
-                          width: 2,
+                          color: _GlideColors.accent,
+                          width: 1.5,
                         ),
                       ),
                     ),
@@ -838,9 +868,9 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: const Color(0xFF0C101B),
+        backgroundColor: _GlideColors.surface,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
         builder: (BuildContext sheetContext) {
           return _CodeHelpSheet(
@@ -956,6 +986,8 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAudioActive = _isSpeaking || _isListening;
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -966,33 +998,77 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
+            centerTitle: false,
+            titleSpacing: 20,
             title: Semantics(
               header: true,
               label: _backendConnected
                   ? 'Glide AI, backend connected'
                   : 'Glide AI, backend offline',
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const Icon(Icons.graphic_eq, color: Color(0xFF22D3EE), size: 26),
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: _GlideColors.accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.graphic_eq,
+                      color: _GlideColors.accent,
+                      size: 19,
+                    ),
+                  ),
                   const SizedBox(width: 10),
                   const Text(
                     'Glide AI',
                     style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
                     ),
                   ),
                   const SizedBox(width: 10),
                   ExcludeSemantics(
                     child: Container(
-                      width: 10,
-                      height: 10,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _backendConnected
-                            ? const Color(0xFF34D399)
-                            : const Color(0xFFF59E0B),
+                        color: (_backendConnected
+                                ? _GlideColors.success
+                                : _GlideColors.warning)
+                            .withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _backendConnected
+                                  ? _GlideColors.success
+                                  : _GlideColors.warning,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _backendConnected ? 'Online' : 'Offline',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _backendConnected
+                                  ? _GlideColors.success
+                                  : _GlideColors.warning,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1009,13 +1085,13 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                   tooltip: 'Server Settings',
                   icon: const Icon(
                     Icons.settings_outlined,
-                    color: Color(0xFFCBD5E1),
-                    size: 22,
+                    color: _GlideColors.textSecondary,
+                    size: 21,
                   ),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+                padding: const EdgeInsets.only(right: 14, top: 8, bottom: 8),
                 child: Semantics(
                   button: true,
                   label: 'Stop Speaking',
@@ -1025,60 +1101,77 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                       unawaited(_handleUniversalStop());
                     },
                     style: FilledButton.styleFrom(
-                      backgroundColor: _isSpeaking
-                          ? const Color(0xFFDC2626)
-                          : const Color(0xFF2A1418),
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
+                      backgroundColor: isAudioActive
+                          ? _GlideColors.danger
+                          : _GlideColors.surfaceRaised,
+                      foregroundColor: _GlideColors.textPrimary,
+                      side: BorderSide(
+                        color: isAudioActive
+                            ? _GlideColors.danger
+                            : _GlideColors.border,
+                      ),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
-                    icon: const Icon(Icons.stop_circle_outlined, size: 20),
+                    icon: const Icon(Icons.stop_rounded, size: 18),
                     label: const Text(
                       'Stop Speaking',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
               ),
             ],
+            bottom: const PreferredSize(
+              preferredSize: Size.fromHeight(1),
+              child: Divider(
+                height: 1,
+                thickness: 1,
+                color: _GlideColors.borderSubtle,
+              ),
+            ),
           ),
           body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          _buildReplyCard(),
-                          if (_activeDocName != null) ...<Widget>[
-                            const SizedBox(height: 10),
-                            _buildActiveDocumentBanner(),
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            _buildReplyCard(),
+                            if (_activeDocName != null) ...<Widget>[
+                              const SizedBox(height: 12),
+                              _buildActiveDocumentBanner(),
+                            ],
+                            const SizedBox(height: 16),
+                            _buildActionButtonsGrid(),
+                            if (_requiresConfirmation &&
+                                _pendingDescription != null) ...<Widget>[
+                              const SizedBox(height: 16),
+                              _buildConfirmationBanner(),
+                            ],
+                            const SizedBox(height: 20),
+                            _buildTaskHeader(),
+                            const SizedBox(height: 8),
+                            _buildTaskList(),
                           ],
-                          const SizedBox(height: 12),
-                          _buildActionButtonsGrid(),
-                          if (_requiresConfirmation &&
-                              _pendingDescription != null) ...<Widget>[
-                            const SizedBox(height: 12),
-                            _buildConfirmationBanner(),
-                          ],
-                          const SizedBox(height: 14),
-                          _buildTaskHeader(),
-                          const SizedBox(height: 6),
-                          _buildTaskList(),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  _buildTextPromptBar(),
-                  const SizedBox(height: 12),
-                  _buildTapToTalkButton(),
-                ],
-              ),
+                ),
+                _buildBottomDock(),
+              ],
             ),
           ),
         ),
@@ -1087,21 +1180,27 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
   }
 
   Widget _buildReplyCard() {
+    final borderColor = _isListening
+        ? _GlideColors.warning
+        : (_isSpeaking ? _GlideColors.accent : _GlideColors.border);
+    final statusColor = _isListening
+        ? _GlideColors.warning
+        : (_isSpeaking ? _GlideColors.accent : _GlideColors.textSecondary);
+    final statusText = _isSpeaking ? 'Speaking' : _statusLabel;
+
     return Semantics(
       container: true,
       liveRegion: true,
       label: 'Glide latest spoken reply',
       value: '$_statusLabel. $_latestReply',
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: const Color(0xFF111622),
-          borderRadius: BorderRadius.circular(16),
+          color: _GlideColors.surface,
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: _isListening
-                ? const Color(0xFFFBBF24)
-                : const Color(0xFF334155),
-            width: 2,
+            color: borderColor,
+            width: (_isListening || _isSpeaking) ? 1.5 : 1,
           ),
         ),
         child: Column(
@@ -1110,76 +1209,66 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
             Row(
               children: <Widget>[
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
+                  width: 8,
+                  height: 8,
                   decoration: BoxDecoration(
-                    color: _isListening
-                        ? const Color(0xFF451A03)
-                        : const Color(0xFF082F49),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: _isListening
-                          ? const Color(0xFFFBBF24)
-                          : const Color(0xFF22D3EE),
-                    ),
-                  ),
-                  child: Text(
-                    _isSpeaking ? 'Speaking...' : _statusLabel,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _isListening
-                          ? const Color(0xFFFDE68A)
-                          : const Color(0xFF67E8F9),
-                    ),
+                    shape: BoxShape.circle,
+                    color: statusColor,
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Text(
-                  'Esc: Stop',
+                Text(
+                  statusText,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF94A3B8),
+                    color: statusColor,
                   ),
                 ),
                 if (_isLoading) ...<Widget>[
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   const SizedBox(
-                    width: 18,
-                    height: 18,
+                    width: 14,
+                    height: 14,
                     child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Color(0xFF22D3EE),
+                      strokeWidth: 2,
+                      color: _GlideColors.accent,
                     ),
                   ),
                 ],
+                const Spacer(),
+                if (kIsWeb)
+                  const Text(
+                    'Esc to stop',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _GlideColors.textSecondary,
+                    ),
+                  ),
               ],
             ),
             if (_isListening && _recognizedWords.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
               Text(
-                'Heard: $_recognizedWords',
+                '"$_recognizedWords"',
                 style: const TextStyle(
                   fontSize: 15,
+                  fontStyle: FontStyle.italic,
                   color: Color(0xFFFDE68A),
-                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 135),
+              constraints: const BoxConstraints(maxHeight: 160),
               child: SingleChildScrollView(
                 child: Text(
                   _latestReply,
                   style: const TextStyle(
                     fontSize: 18,
-                    height: 1.4,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFFFFFFFF),
+                    height: 1.5,
+                    fontWeight: FontWeight.w400,
+                    color: _GlideColors.textPrimary,
                   ),
                 ),
               ),
@@ -1196,25 +1285,31 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
       container: true,
       label: 'Active document: $docName',
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: const Color(0xFF0C1F33),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF38BDF8), width: 1.5),
+          color: _GlideColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _GlideColors.accent.withValues(alpha: 0.4),
+          ),
         ),
         child: Row(
           children: <Widget>[
-            const Icon(Icons.description, color: Color(0xFF38BDF8), size: 22),
+            const Icon(
+              Icons.description_outlined,
+              color: _GlideColors.accent,
+              size: 20,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Document: $docName',
+                docName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFFE0F2FE),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: _GlideColors.textPrimary,
                 ),
               ),
             ),
@@ -1225,7 +1320,11 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
               child: IconButton(
                 onPressed: _isLoading ? null : _clearDocument,
                 tooltip: 'Close document',
-                icon: const Icon(Icons.close, color: Color(0xFFFFFFFF)),
+                icon: const Icon(
+                  Icons.close,
+                  size: 18,
+                  color: _GlideColors.textSecondary,
+                ),
               ),
             ),
           ],
@@ -1242,48 +1341,53 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
             Expanded(
               child: _ActionTileButton(
                 label: 'Read Doc',
+                subtitle: 'PDF & files',
                 semanticHint:
                     'Pick a PDF, Word, or text document for Glide to summarize',
-                icon: Icons.upload_file,
-                accentColor: const Color(0xFF38BDF8),
+                icon: Icons.upload_file_outlined,
+                accentColor: _GlideColors.accent,
                 onPressed: _isLoading ? null : _pickAndUploadDocument,
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: _ActionTileButton(
                 label: 'Scene',
+                subtitle: 'Describe view',
                 semanticHint:
                     'Capture or pick a photo for a blind-friendly scene description',
-                icon: Icons.camera_alt,
-                accentColor: const Color(0xFF34D399),
+                icon: Icons.camera_alt_outlined,
+                accentColor: _GlideColors.success,
                 onPressed:
                     _isLoading ? null : () => _captureAndAnalyzeVision('scene'),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Row(
           children: <Widget>[
             Expanded(
               child: _ActionTileButton(
                 label: 'Read Text',
-                semanticHint: 'Capture or pick a photo to read visible text aloud',
-                icon: Icons.document_scanner,
-                accentColor: const Color(0xFFFBBF24),
+                subtitle: kIsWeb ? 'Cloud OCR' : 'Offline OCR',
+                semanticHint:
+                    'Capture or pick a photo to read visible text aloud',
+                icon: Icons.document_scanner_outlined,
+                accentColor: _GlideColors.warning,
                 onPressed:
                     _isLoading ? null : () => _captureAndAnalyzeVision('ocr'),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: _ActionTileButton(
                 label: 'Code Help',
+                subtitle: 'Debug copilot',
                 semanticHint:
                     'Open Coding Copilot to debug pasted code or the loaded document',
-                icon: Icons.code,
-                accentColor: const Color(0xFFA78BFA),
+                icon: Icons.code_rounded,
+                accentColor: _GlideColors.violet,
                 onPressed: _isLoading ? null : _openCodeHelpSheet,
               ),
             ),
@@ -1300,11 +1404,11 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
       liveRegion: true,
       label: 'Confirmation required: $description',
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: const Color(0xFF2E1A04),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFFBBF24), width: 2),
+          color: const Color(0xFF21180B),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _GlideColors.warning, width: 1.5),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1313,23 +1417,23 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
               children: <Widget>[
                 const Icon(
                   Icons.warning_amber_rounded,
-                  color: Color(0xFFFBBF24),
-                  size: 24,
+                  color: _GlideColors.warning,
+                  size: 22,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     description,
                     style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
                       color: Color(0xFFFEF3C7),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Row(
               children: <Widget>[
                 Expanded(
@@ -1338,24 +1442,23 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                     label: 'Confirm action',
                     hint: 'Executes: $description',
                     child: SizedBox(
-                      height: 50,
-                      child: FilledButton.icon(
+                      height: 46,
+                      child: FilledButton(
                         onPressed: _isLoading
                             ? null
                             : () => _resolvePendingAction('confirm'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFDC2626),
+                          backgroundColor: _GlideColors.danger,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: const Icon(Icons.check_circle_outline, size: 22),
-                        label: const Text(
+                        child: const Text(
                           'Confirm',
                           style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
@@ -1369,28 +1472,24 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                     label: 'Cancel action',
                     hint: 'Cancels the pending deletion safely',
                     child: SizedBox(
-                      height: 50,
-                      child: OutlinedButton.icon(
+                      height: 46,
+                      child: OutlinedButton(
                         onPressed: _isLoading
                             ? null
                             : () => _resolvePendingAction('cancel'),
                         style: OutlinedButton.styleFrom(
-                          backgroundColor: const Color(0xFF1E293B),
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(
-                            color: Color(0xFFCBD5E1),
-                            width: 1.5,
-                          ),
+                          backgroundColor: _GlideColors.surface,
+                          foregroundColor: _GlideColors.textPrimary,
+                          side: const BorderSide(color: _GlideColors.border),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: const Icon(Icons.cancel_outlined, size: 22),
-                        label: const Text(
+                        child: const Text(
                           'Cancel',
                           style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
@@ -1407,26 +1506,50 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
 
   Widget _buildTaskHeader() {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: <Widget>[
         Semantics(
           header: true,
-          child: Text(
-            'Tasks (${_tasks.length})',
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFFF8FAFC),
-            ),
+          child: Row(
+            children: <Widget>[
+              const Text(
+                'Tasks',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: _GlideColors.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _GlideColors.surfaceRaised,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${_tasks.length}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _GlideColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+        const Spacer(),
         Semantics(
           button: true,
           label: 'Refresh tasks',
           child: IconButton(
             onPressed: _fetchTasks,
             tooltip: 'Refresh tasks',
-            icon: const Icon(Icons.refresh, color: Color(0xFFCBD5E1)),
+            icon: const Icon(
+              Icons.refresh_rounded,
+              size: 20,
+              color: _GlideColors.textSecondary,
+            ),
           ),
         ),
       ],
@@ -1438,47 +1561,42 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
       return Semantics(
         label: 'No tasks yet. Ask Glide to add a task.',
         child: Container(
-          alignment: Alignment.center,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E131D),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFF1E293B)),
+            color: _GlideColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _GlideColors.borderSubtle),
           ),
           child: const Text(
             'No tasks yet. Ask Glide to add a reminder or task.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 16,
-              color: Color(0xFFCBD5E1),
+              fontSize: 14,
+              color: _GlideColors.textSecondary,
             ),
           ),
         ),
       );
     }
 
-    return ListView.separated(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: _tasks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (BuildContext context, int index) {
-        final task = _tasks[index];
-        return Container(
-          constraints: const BoxConstraints(minHeight: 58),
-          decoration: BoxDecoration(
-            color: task.completed
-                ? const Color(0xFF0E1915)
-                : const Color(0xFF121826),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: task.completed
-                  ? const Color(0xFF34D399)
-                  : const Color(0xFF334155),
-              width: 1.5,
-            ),
-          ),
-          child: Row(
+    return Container(
+      decoration: BoxDecoration(
+        color: _GlideColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _GlideColors.border),
+      ),
+      child: ListView.separated(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: _tasks.length,
+        separatorBuilder: (_, _) => const Divider(
+          height: 1,
+          thickness: 1,
+          color: _GlideColors.borderSubtle,
+        ),
+        itemBuilder: (BuildContext context, int index) {
+          final task = _tasks[index];
+          return Row(
             children: <Widget>[
               Expanded(
                 child: Semantics(
@@ -1488,36 +1606,36 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                       'Task ${task.title}, ${task.completed ? "completed" : "pending"}',
                   hint: 'Tap to toggle completion status',
                   child: InkWell(
-                    borderRadius: const BorderRadius.horizontal(
-                      left: Radius.circular(12),
+                    borderRadius: BorderRadius.horizontal(
+                      left: Radius.circular(index == 0 ? 16 : 0),
                     ),
                     onTap: () => _toggleTask(task),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
+                        horizontal: 16,
                         vertical: 14,
                       ),
                       child: Row(
                         children: <Widget>[
                           Icon(
                             task.completed
-                                ? Icons.check_circle
-                                : Icons.radio_button_unchecked,
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
                             color: task.completed
-                                ? const Color(0xFF34D399)
-                                : const Color(0xFFE2E8F0),
-                            size: 26,
+                                ? _GlideColors.success
+                                : _GlideColors.textSecondary,
+                            size: 22,
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               task.title,
                               style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
                                 color: task.completed
-                                    ? const Color(0xFF94A3B8)
-                                    : const Color(0xFFFFFFFF),
+                                    ? _GlideColors.textSecondary
+                                    : _GlideColors.textPrimary,
                                 decoration: task.completed
                                     ? TextDecoration.lineThrough
                                     : TextDecoration.none,
@@ -1538,118 +1656,122 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                   onPressed: _isLoading ? null : () => _requestDeleteTask(task),
                   tooltip: 'Delete task',
                   icon: const Icon(
-                    Icons.delete_outline,
-                    color: Color(0xFFFCA5A5),
-                    size: 24,
+                    Icons.delete_outline_rounded,
+                    color: _GlideColors.textSecondary,
+                    size: 20,
                   ),
                 ),
               ),
             ],
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildTextPromptBar() {
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Semantics(
-            textField: true,
-            label: 'Type a request for Glide',
-            child: TextField(
-              controller: _textController,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _submitTypedPrompt(),
-              style: const TextStyle(fontSize: 16, color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Or type a message to Glide...',
-                hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                filled: true,
-                fillColor: const Color(0xFF111622),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
-                    color: Color(0xFF334155),
-                    width: 1.5,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
-                    color: Color(0xFF22D3EE),
-                    width: 2,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Semantics(
-          button: true,
-          label: 'Send typed message',
-          child: SizedBox(
-            height: 48,
-            width: 54,
-            child: FilledButton(
-              onPressed: _isLoading ? null : _submitTypedPrompt,
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF1E293B),
-                foregroundColor: const Color(0xFF22D3EE),
-                side: const BorderSide(color: Color(0xFF38BDF8), width: 1.5),
-                padding: EdgeInsets.zero,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: const Icon(Icons.send, size: 22),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTapToTalkButton() {
+  Widget _buildBottomDock() {
     final bgColor =
-        _isListening ? const Color(0xFFF59E0B) : const Color(0xFF22D3EE);
+        _isListening ? _GlideColors.warning : _GlideColors.accent;
     final label = _isListening ? 'Listening... Tap to Send' : 'Tap to Talk';
 
-    return Semantics(
-      button: true,
-      label: label,
-      hint: _isListening
-          ? 'Stops listening and sends your spoken request to Glide'
-          : 'Stops Glide speaking and starts voice input',
-      child: SizedBox(
-        height: 80,
-        child: ElevatedButton.icon(
-          onPressed: _onTapToTalk,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: bgColor,
-            foregroundColor: const Color(0xFF03131A),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            elevation: 0,
-          ),
-          icon: Icon(
-            _isListening ? Icons.mic : Icons.mic_none,
-            size: 32,
-          ),
-          label: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.4,
-            ),
+    return Container(
+      decoration: const BoxDecoration(
+        color: _GlideColors.dockBg,
+        border: Border(
+          top: BorderSide(color: _GlideColors.borderSubtle),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Semantics(
+                textField: true,
+                label: 'Type a request for Glide',
+                child: TextField(
+                  controller: _textController,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _submitTypedPrompt(),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: _GlideColors.textPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Ask or type a command...',
+                    hintStyle: const TextStyle(
+                      color: _GlideColors.textSecondary,
+                    ),
+                    filled: true,
+                    fillColor: _GlideColors.surface,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: _GlideColors.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(
+                        color: _GlideColors.accent,
+                        width: 1.5,
+                      ),
+                    ),
+                    suffixIcon: Semantics(
+                      button: true,
+                      label: 'Send typed message',
+                      child: IconButton(
+                        onPressed: _isLoading ? null : _submitTypedPrompt,
+                        tooltip: 'Send',
+                        icon: const Icon(
+                          Icons.arrow_upward_rounded,
+                          color: _GlideColors.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Semantics(
+                button: true,
+                label: label,
+                hint: _isListening
+                    ? 'Stops listening and sends your spoken request to Glide'
+                    : 'Stops Glide speaking and starts voice input',
+                child: SizedBox(
+                  height: 62,
+                  child: ElevatedButton.icon(
+                    onPressed: _onTapToTalk,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: bgColor,
+                      foregroundColor: _GlideColors.accentDarkText,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      elevation: 0,
+                    ),
+                    icon: Icon(
+                      _isListening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                      size: 26,
+                    ),
+                    label: Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1660,6 +1782,7 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
 class _ActionTileButton extends StatelessWidget {
   const _ActionTileButton({
     required this.label,
+    required this.subtitle,
     required this.semanticHint,
     required this.icon,
     required this.accentColor,
@@ -1667,6 +1790,7 @@ class _ActionTileButton extends StatelessWidget {
   });
 
   final String label;
+  final String subtitle;
   final String semanticHint;
   final IconData icon;
   final Color accentColor;
@@ -1678,28 +1802,59 @@ class _ActionTileButton extends StatelessWidget {
       button: true,
       label: label,
       hint: semanticHint,
-      child: SizedBox(
-        height: 64,
-        child: OutlinedButton.icon(
-          onPressed: onPressed,
-          style: OutlinedButton.styleFrom(
-            backgroundColor: const Color(0xFF111622),
-            foregroundColor: Colors.white,
-            side: BorderSide(color: accentColor, width: 2),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+      child: Material(
+        color: _GlideColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _GlideColors.border),
             ),
-          ),
-          icon: Icon(icon, color: accentColor, size: 24),
-          label: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: accentColor, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: _GlideColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: _GlideColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1910,29 +2065,53 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
       },
       child: SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottomInset),
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxHeight),
+            constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 640),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: _GlideColors.border,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
                       Semantics(
                         header: true,
-                        child: const Row(
+                        child: Row(
                           children: <Widget>[
-                            Icon(Icons.code, color: Color(0xFFA78BFA), size: 26),
-                            SizedBox(width: 10),
-                            Text(
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: _GlideColors.violet
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.code_rounded,
+                                color: _GlideColors.violet,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Text(
                               'Coding Copilot',
                               style: TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: _GlideColors.textPrimary,
                               ),
                             ),
                           ],
@@ -1947,34 +2126,39 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                             Navigator.of(context).pop();
                           },
                           tooltip: 'Close',
-                          icon: const Icon(Icons.close, color: Colors.white),
+                          icon: const Icon(
+                            Icons.close,
+                            color: _GlideColors.textSecondary,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   if (widget.activeDocName != null) ...<Widget>[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF151C2F),
+                        color: _GlideColors.surfaceRaised,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF38BDF8)),
+                        border: Border.all(
+                          color: _GlideColors.accent.withValues(alpha: 0.4),
+                        ),
                       ),
                       child: Text(
                         'Active file loaded: ${widget.activeDocName} (used automatically if code box is blank)',
                         style: const TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFE0F2FE),
+                          fontWeight: FontWeight.w500,
+                          color: _GlideColors.textPrimary,
                         ),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Semantics(
                     textField: true,
                     label: 'Code snippet input',
@@ -1985,26 +2169,27 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                       style: const TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 13,
-                        color: Colors.white,
+                        color: _GlideColors.textPrimary,
                       ),
                       decoration: InputDecoration(
                         hintText:
                             'Paste code here, or leave blank to use active document...',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        hintStyle: const TextStyle(
+                          color: _GlideColors.textSecondary,
+                        ),
                         filled: true,
-                        fillColor: const Color(0xFF111622),
+                        fillColor: _GlideColors.bg,
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: const BorderSide(
-                            color: Color(0xFF334155),
-                            width: 1.5,
+                            color: _GlideColors.border,
                           ),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: const BorderSide(
-                            color: Color(0xFFA78BFA),
-                            width: 2,
+                            color: _GlideColors.violet,
+                            width: 1.5,
                           ),
                         ),
                       ),
@@ -2022,27 +2207,27 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                             textInputAction: TextInputAction.send,
                             onSubmitted: (_) => _analyzeCode(),
                             style: const TextStyle(
-                              fontSize: 16,
-                              color: Colors.white,
+                              fontSize: 15,
+                              color: _GlideColors.textPrimary,
                             ),
                             decoration: InputDecoration(
                               hintText: 'Ask a debugging question...',
-                              hintStyle:
-                                  const TextStyle(color: Color(0xFF94A3B8)),
+                              hintStyle: const TextStyle(
+                                color: _GlideColors.textSecondary,
+                              ),
                               filled: true,
-                              fillColor: const Color(0xFF111622),
+                              fillColor: _GlideColors.bg,
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                                 borderSide: const BorderSide(
-                                  color: Color(0xFF334155),
-                                  width: 1.5,
+                                  color: _GlideColors.border,
                                 ),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                                 borderSide: const BorderSide(
-                                  color: Color(0xFF22D3EE),
-                                  width: 2,
+                                  color: _GlideColors.accent,
+                                  width: 1.5,
                                 ),
                               ),
                             ),
@@ -2056,20 +2241,21 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                             ? 'Stop dictating question'
                             : 'Dictate debugging question',
                         child: SizedBox(
-                          height: 52,
-                          width: 54,
+                          height: 48,
+                          width: 48,
                           child: FilledButton(
                             onPressed: _isAnalyzing ? null : _toggleDictation,
                             style: FilledButton.styleFrom(
                               backgroundColor: _isDictating
-                                  ? const Color(0xFFF59E0B)
-                                  : const Color(0xFF1E293B),
+                                  ? _GlideColors.warning
+                                  : _GlideColors.surfaceRaised,
                               foregroundColor: _isDictating
-                                  ? const Color(0xFF03131A)
-                                  : const Color(0xFFA78BFA),
-                              side: const BorderSide(
-                                color: Color(0xFFA78BFA),
-                                width: 1.5,
+                                  ? _GlideColors.accentDarkText
+                                  : _GlideColors.violet,
+                              side: BorderSide(
+                                color: _isDictating
+                                    ? _GlideColors.warning
+                                    : _GlideColors.border,
                               ),
                               padding: EdgeInsets.zero,
                               shape: RoundedRectangleBorder(
@@ -2077,45 +2263,48 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                               ),
                             ),
                             child: Icon(
-                              _isDictating ? Icons.mic : Icons.mic_none,
-                              size: 24,
+                              _isDictating
+                                  ? Icons.mic_rounded
+                                  : Icons.mic_none_rounded,
+                              size: 22,
                             ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Semantics(
                     button: true,
                     label: 'Analyze Code',
                     hint: 'Sends your code and question to Glide Coding Copilot',
                     child: SizedBox(
-                      height: 54,
+                      height: 50,
                       child: ElevatedButton.icon(
                         onPressed: _isAnalyzing ? null : _analyzeCode,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF22D3EE),
-                          foregroundColor: const Color(0xFF03131A),
+                          backgroundColor: _GlideColors.accent,
+                          foregroundColor: _GlideColors.accentDarkText,
+                          elevation: 0,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
                         icon: _isAnalyzing
                             ? const SizedBox(
-                                width: 20,
-                                height: 20,
+                                width: 18,
+                                height: 18,
                                 child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: Color(0xFF03131A),
+                                  strokeWidth: 2,
+                                  color: _GlideColors.accentDarkText,
                                 ),
                               )
-                            : const Icon(Icons.auto_fix_high, size: 24),
+                            : const Icon(Icons.auto_fix_high_rounded, size: 20),
                         label: Text(
                           _isAnalyzing ? 'Analyzing...' : 'Analyze Code',
                           style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
@@ -2131,35 +2320,34 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF111622),
+                          color: _GlideColors.bg,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: const Color(0xFF22D3EE),
-                            width: 1.5,
+                            color: _GlideColors.accent.withValues(alpha: 0.45),
                           ),
                         ),
                         child: Text(
                           _spokenSummary,
                           style: const TextStyle(
-                            fontSize: 16,
-                            height: 1.45,
-                            color: Colors.white,
+                            fontSize: 15,
+                            height: 1.5,
+                            color: _GlideColors.textPrimary,
                           ),
                         ),
                       ),
                     ),
                   ],
                   if (_codeFix.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
                         const Text(
                           'Suggested Code Fix',
                           style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFE2E8F0),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: _GlideColors.textSecondary,
                           ),
                         ),
                         Semantics(
@@ -2169,13 +2357,16 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                           child: FilledButton.icon(
                             onPressed: _copyFix,
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF34D399),
+                              backgroundColor: _GlideColors.success,
                               foregroundColor: const Color(0xFF031A11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
-                            icon: const Icon(Icons.copy, size: 18),
+                            icon: const Icon(Icons.copy_rounded, size: 16),
                             label: const Text(
                               'Copy Fix',
-                              style: TextStyle(fontWeight: FontWeight.w800),
+                              style: TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
                         ),
@@ -2183,14 +2374,11 @@ class _CodeHelpSheetState extends State<_CodeHelpSheet> {
                     ),
                     const SizedBox(height: 8),
                     Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF05070C),
+                        color: _GlideColors.bg,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: const Color(0xFF334155),
-                          width: 1.5,
-                        ),
+                        border: Border.all(color: _GlideColors.border),
                       ),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,

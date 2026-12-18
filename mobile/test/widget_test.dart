@@ -18,7 +18,7 @@ void main() {
     expect(find.text('Read Text'), findsOneWidget);
     expect(find.text('Code Help'), findsOneWidget);
     expect(find.text('Tap to Talk'), findsOneWidget);
-    expect(find.byIcon(Icons.mic_none), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
