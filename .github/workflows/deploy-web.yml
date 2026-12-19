@@ -1,4 +1,4 @@
-name: Deploy Flutter Web to GitHub Pages
+name: Build and Publish Web Bundle
 
 on:
   push:
@@ -10,24 +10,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: web-dist-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  build-web:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -41,24 +36,33 @@ jobs:
 
       - name: Build Flutter web app
         working-directory: mobile
-        run: flutter build web --release --base-href "/glide-ai/"
+        run: flutter build web --release --base-href "/"
 
-      - name: Add .nojekyll file
-        run: touch mobile/build/web/.nojekyll
+      - name: Add hosting configs to build output
+        run: |
+          touch mobile/build/web/.nojekyll
+          cat <<'EOF' > mobile/build/web/vercel.json
+          {
+            "$schema": "https://openapi.vercel.sh/vercel.json",
+            "framework": null,
+            "buildCommand": null,
+            "outputDirectory": ".",
+            "rewrites": [
+              { "source": "/(.*)", "destination": "/index.html" }
+            ]
+          }
+          EOF
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: mobile/build/web
-
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish web build to web-dist branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd mobile/build/web
+          git init -b web-dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(web): publish build from ${GITHUB_SHA}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin web-dist
