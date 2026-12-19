@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -33,6 +37,14 @@ jobs:
       - name: Build release APK
         working-directory: mobile
         run: flutter build apk --release
+
+      - name: Show R8 missing rules on failure
+        if: failure()
+        working-directory: mobile
+        run: |
+          if [ -f build/app/outputs/mapping/release/missing_rules.txt ]; then
+            cat build/app/outputs/mapping/release/missing_rules.txt
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

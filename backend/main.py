@@ -31,7 +31,15 @@ load_dotenv(ENV_FILE, override=False)
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "glide_tasks.db"))).expanduser()
 APP_NAME = "Glide AI"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+GEMINI_MODEL = (
+    os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    or "gemini-3.5-flash-lite"
+)
+_GEMINI_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+)
 MAX_DOC_CONTEXT_CHARS = 24000
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # 20 MB
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
@@ -406,6 +414,41 @@ def _call_groq_json(
     return parser(content)
 
 
+def _candidate_gemini_models() -> list[str]:
+    ordered: list[str] = [GEMINI_MODEL]
+    for candidate in _GEMINI_FALLBACK_MODELS:
+        if candidate not in ordered:
+            ordered.append(candidate)
+    return ordered
+
+
+def _generate_gemini_content(
+    gemini_key: str,
+    contents,
+    config: types.GenerateContentConfig,
+):
+    client = genai.Client(
+        api_key=gemini_key,
+        http_options=types.HttpOptions(
+            timeout=15000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+    last_exc: Optional[Exception] = None
+    for model_name in _candidate_gemini_models():
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            return response, model_name
+        except Exception as exc:
+            logger.warning("Gemini model %s failed: %s", model_name, exc)
+            last_exc = exc
+    raise last_exc or RuntimeError("All Gemini fallback models failed.")
+
+
 def _call_gemini_json(
     system_prompt: str,
     user_prompt: str,
@@ -414,9 +457,8 @@ def _call_gemini_json(
     parser,
     temperature: float = 0.3,
 ):
-    client = genai.Client(api_key=gemini_key)
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
+    response, _ = _generate_gemini_content(
+        gemini_key=gemini_key,
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=system_prompt,
@@ -525,9 +567,8 @@ def _call_groq_text(system_prompt: str, user_prompt: str, groq_key: str) -> str:
 
 
 def _call_gemini_text(system_prompt: str, user_prompt: str, gemini_key: str) -> str:
-    client = genai.Client(api_key=gemini_key)
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
+    response, _ = _generate_gemini_content(
+        gemini_key=gemini_key,
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=system_prompt,
@@ -1142,9 +1183,8 @@ async def analyze_vision(
         )
 
     try:
-        client = genai.Client(api_key=gemini_key)
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response, model_used = _generate_gemini_content(
+            gemini_key=gemini_key,
             contents=[
                 prompt,
                 types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
@@ -1163,5 +1203,6 @@ async def analyze_vision(
     return {
         "mode": normalized_mode,
         "mime_type": mime_type,
+        "model": model_used,
         "reply": reply_text,
     }
