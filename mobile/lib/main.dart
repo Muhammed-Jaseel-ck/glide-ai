@@ -219,7 +219,7 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
 
     await _stopSpeaking();
     if (kIsWeb) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
     }
 
     try {
