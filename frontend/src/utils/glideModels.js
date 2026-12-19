@@ -1,0 +1,220 @@
+export const DEFAULT_BACKEND_URL = (
+  import.meta.env?.VITE_BACKEND_URL || 'https://glide-ai-backend.onrender.com'
+).replace(/\/+$/, '');
+
+export const MAX_HISTORY_ENTRIES = 30;
+export const DESKTOP_BREAKPOINT = 880;
+export const STORAGE_KEYS = {
+  backendUrl: 'glide_ai_backend_url',
+  voiceSettings: 'glide_ai_voice_settings',
+};
+
+export const INITIAL_VOICE_SETTINGS = {
+  autoSpeak: true,
+  speechRateMultiplier: 1.0,
+};
+
+export const INITIAL_REPLY =
+  'Tap the Talk button below to speak with Glide, or choose Read Doc, Scene, Read Text, or Code Help.';
+
+export function normalizeTask(json) {
+  return {
+    id: Number(json.id),
+    title: String(json.title ?? ''),
+    completed: json.completed === true,
+    createdAt: typeof json.created_at === 'string' ? json.created_at : null,
+  };
+}
+
+export function formatDocumentMeta(doc) {
+  if (!doc) return '';
+  if (doc.wordCount != null && doc.wordCount > 0) {
+    return `${doc.wordCount} ${doc.wordCount === 1 ? 'word' : 'words'} loaded`;
+  }
+  if (doc.charCount != null && doc.charCount > 0) {
+    return `${doc.charCount} chars loaded`;
+  }
+  return 'Active context';
+}
+
+export function normalizeHealth(json, latencyMs = null) {
+  const docInfoJson = json.active_document_info;
+  const docName = typeof json.active_document === 'string' ? json.active_document : null;
+  let activeDocument = null;
+
+  if (docInfoJson && typeof docInfoJson === 'object' && docInfoJson.name != null) {
+    activeDocument = {
+      name: String(docInfoJson.name),
+      charCount: docInfoJson.char_count != null ? Number(docInfoJson.char_count) : null,
+      wordCount: docInfoJson.word_count != null ? Number(docInfoJson.word_count) : null,
+    };
+  } else if (docName) {
+    activeDocument = {
+      name: docName,
+      charCount: null,
+      wordCount: null,
+    };
+  }
+
+  const aiJson = json.ai_configured;
+  let groqConfigured = null;
+  let geminiConfigured = null;
+  if (aiJson && typeof aiJson === 'object') {
+    groqConfigured = aiJson.groq === true;
+    geminiConfigured = aiJson.gemini === true;
+  }
+
+  return {
+    connected: true,
+    activeDocument,
+    pendingConfirmation: json.pending_confirmation === true,
+    pendingDescription:
+      typeof json.pending_description === 'string' ? json.pending_description : null,
+    groqConfigured,
+    geminiConfigured,
+    latencyMs,
+  };
+}
+
+export function normalizeAssist(json) {
+  return {
+    reply: String(json.reply ?? 'Done.'),
+    requiresConfirmation: json.requires_confirmation === true,
+    pendingDescription:
+      typeof json.pending_description === 'string' ? json.pending_description : null,
+    tasksChanged:
+      json.new_task != null ||
+      json.tasks_changed === true ||
+      json.action_executed === true,
+    provider: typeof json.provider === 'string' ? json.provider : null,
+  };
+}
+
+export function normalizeCodeHelp(json) {
+  return {
+    spokenSummary: String(json.spoken_summary ?? json.reply ?? ''),
+    codeFix: String(json.code_fix ?? ''),
+    source: typeof json.source === 'string' ? json.source : null,
+    provider: typeof json.provider === 'string' ? json.provider : null,
+  };
+}
+
+export function normalizeDocumentUpload(json, fallbackName) {
+  return {
+    document: {
+      name: String(json.document_name ?? fallbackName),
+      charCount: json.char_count != null ? Number(json.char_count) : null,
+      wordCount: json.word_count != null ? Number(json.word_count) : null,
+    },
+    summary: String(json.summary ?? json.reply ?? 'Document loaded.'),
+  };
+}
+
+export function normalizeConfirmationStage(json) {
+  const requiresConfirmation = json.requires_confirmation === true;
+  const reply = String(json.reply ?? 'Confirm action?');
+  return {
+    reply,
+    requiresConfirmation,
+    pendingDescription: requiresConfirmation
+      ? String(json.pending_description ?? reply)
+      : null,
+  };
+}
+
+export function friendlyProvider(raw) {
+  if (!raw) return '';
+  if (raw.startsWith('groq:')) return 'Groq';
+  if (raw.startsWith('gemini:')) return 'Gemini';
+  return raw;
+}
+
+export function formatEntryTime(timestamp) {
+  const dt = timestamp instanceof Date ? timestamp : new Date(timestamp);
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function describeConversationKind(kind) {
+  switch (kind) {
+    case 'voice':
+      return { label: 'Voice', color: 'var(--accent)' };
+    case 'text':
+      return { label: 'Command', color: 'var(--accent)' };
+    case 'document':
+      return { label: 'Document', color: 'var(--accent)' };
+    case 'scene':
+      return { label: 'Scene', color: 'var(--success)' };
+    case 'ocr':
+      return { label: 'OCR', color: 'var(--warning)' };
+    case 'code':
+      return { label: 'Code Help', color: 'var(--violet)' };
+    case 'task':
+      return { label: 'Task', color: 'var(--success)' };
+    case 'error':
+      return { label: 'Alert', color: 'var(--danger-soft)' };
+    default:
+      return { label: 'Glide', color: 'var(--text-secondary)' };
+  }
+}
+
+export function cleanServerUrl(raw) {
+  return String(raw ?? '').trim().replace(/\/+$/, '');
+}
+
+export function validateServerUrl(raw) {
+  const cleaned = cleanServerUrl(raw);
+  try {
+    const parsed = new URL(cleaned);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.host) {
+      return 'Please enter a valid http or https server URL.';
+    }
+    return null;
+  } catch {
+    return 'Please enter a valid http or https server URL.';
+  }
+}
+
+function cleanPart(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length > 0 ? text : null;
+}
+
+/**
+ * Parses the backend's 4-part spoken summary format when present.
+ */
+export function parseStructuredCodeSummary(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+
+  const scopeMatch = trimmed.match(
+    /Scope(?:\s+or\s+File)?:\s*([\s\S]*?)(?=\s*Function:|\s*Issue:|\s*Fix:|$)/i
+  );
+  const fnMatch = trimmed.match(
+    /Function:\s*([\s\S]*?)(?=\s*Issue:|\s*Fix:|$)/i
+  );
+  const issueMatch = trimmed.match(
+    /Issue:\s*([\s\S]*?)(?=\s*Fix:|$)/i
+  );
+  const fixMatch = trimmed.match(/Fix:\s*([\s\S]*)$/i);
+
+  const summary = {
+    scope: cleanPart(scopeMatch?.[1]),
+    functionName: cleanPart(fnMatch?.[1]),
+    issue: cleanPart(issueMatch?.[1]),
+    fix: cleanPart(fixMatch?.[1]),
+  };
+
+  const hasParts =
+    summary.scope || summary.functionName || summary.issue || summary.fix;
+  if (!hasParts || (!summary.issue && !summary.fix)) {
+    return null;
+  }
+  return summary;
+}
+
+export function countLines(text) {
+  if (!text || !text.trim()) return 0;
+  return text.split('\n').length;
+}
