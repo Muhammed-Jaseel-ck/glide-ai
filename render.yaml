@@ -25,10 +25,19 @@ services:
   - type: web
     name: glide-ai-web
     runtime: static
-    branch: web-dist
-    buildCommand: echo "Pre-built by GitHub Actions"
-    staticPublishPath: .
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
     autoDeploy: true
+    buildFilter:
+      paths:
+        - frontend/**
+        - render.yaml
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_BACKEND_URL
+        value: "https://glide-ai-backend.onrender.com"
     routes:
       - type: rewrite
         source: /*
