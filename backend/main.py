@@ -28,7 +28,7 @@ BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
 load_dotenv(ENV_FILE, override=False)
 
-DB_PATH = BASE_DIR / "glide_tasks.db"
+DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "glide_tasks.db"))).expanduser()
 APP_NAME = "Glide AI"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
