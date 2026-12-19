@@ -96,12 +96,24 @@ class GlideHomeScreen extends StatefulWidget {
 }
 
 class _GlideHomeScreenState extends State<GlideHomeScreen> {
+  static const bool _hasExplicitBackendEnv = bool.hasEnvironment('BACKEND_URL');
   static const String _defaultBackendUrl = String.fromEnvironment(
     'BACKEND_URL',
     defaultValue: 'http://127.0.0.1:8000',
   );
 
-  String _backendUrl = _defaultBackendUrl;
+  static String _resolveInitialBackendUrl() {
+    if (_hasExplicitBackendEnv || !kIsWeb) {
+      return _defaultBackendUrl;
+    }
+    final host = Uri.base.host;
+    if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
+      return _defaultBackendUrl;
+    }
+    return '${Uri.base.scheme}://$host:8000';
+  }
+
+  String _backendUrl = _resolveInitialBackendUrl();
   bool _serverWoken = false;
   DateTime? _lastWakeAnnouncement;
 
@@ -808,7 +820,7 @@ class _GlideHomeScreenState extends State<GlideHomeScreen> {
                 label: 'Reset server URL to default',
                 child: TextButton(
                   onPressed: () {
-                    controller.text = _defaultBackendUrl;
+                    controller.text = _resolveInitialBackendUrl();
                   },
                   child: const Text('Reset Default'),
                 ),
