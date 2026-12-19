@@ -194,7 +194,7 @@ class _GlideSettingsDialogState extends State<GlideSettingsDialog> {
                     color: GlideColors.textPrimary,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'https://your-service.onrender.com',
+                    hintText: 'https://glide-ai-backend.onrender.com',
                     hintStyle: const TextStyle(color: GlideColors.textMuted),
                     errorText: _urlError,
                     filled: true,

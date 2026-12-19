@@ -56,24 +56,14 @@ class GlideHomeScreen extends StatefulWidget {
 }
 
 class _GlideHomeScreenState extends State<GlideHomeScreen> {
-  static const bool _hasExplicitBackendEnv = bool.hasEnvironment('BACKEND_URL');
   static const String _defaultBackendUrl = String.fromEnvironment(
     'BACKEND_URL',
-    defaultValue: 'http://127.0.0.1:8000',
+    defaultValue: 'https://glide-ai-backend.onrender.com',
   );
   static const int _maxHistoryEntries = 30;
   static const double _desktopBreakpoint = 880;
 
-  static String _resolveInitialBackendUrl() {
-    if (_hasExplicitBackendEnv || !kIsWeb) {
-      return _defaultBackendUrl;
-    }
-    final host = Uri.base.host;
-    if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
-      return _defaultBackendUrl;
-    }
-    return '${Uri.base.scheme}://$host:8000';
-  }
+  static String _resolveInitialBackendUrl() => _defaultBackendUrl;
 
   late String _backendUrl = _resolveInitialBackendUrl();
   late final GlideApiClient _api = GlideApiClient(
