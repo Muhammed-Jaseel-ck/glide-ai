@@ -1,11 +1,11 @@
 {
-    "name": "mobile",
-    "short_name": "mobile",
+    "name": "Glide AI",
+    "short_name": "Glide AI",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#070A11",
+    "theme_color": "#070A11",
+    "description": "Blind-accessible voice assistant, document reader, scene describer, OCR reader, task manager, and coding copilot.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,16 +1,18 @@
 import io
 import json
+import logging
 import mimetypes
 import os
 import re
 import sqlite3
+import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal, Optional, TypeVar
 
 import docx
 import pymupdf
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
@@ -18,14 +20,24 @@ from google.genai import types
 from groq import Groq
 from pydantic import BaseModel, Field
 
+logger = logging.getLogger("glide_ai")
+if not logger.handlers:
+    logging.basicConfig(level=logging.INFO)
+
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ENV_FILE = BASE_DIR / ".env"
+load_dotenv(ENV_FILE, override=False)
 
 DB_PATH = BASE_DIR / "glide_tasks.db"
 APP_NAME = "Glide AI"
-GROQ_MODEL = "openai/gpt-oss-20b"
-GEMINI_MODEL = "gemini-3.8-flash"
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 MAX_DOC_CONTEXT_CHARS = 24000
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_TASK_TITLE_LENGTH = 200
+
+_state_lock = threading.RLock()
 
 active_document: dict[str, Optional[str]] = {
     "name": None,
@@ -36,15 +48,35 @@ PENDING_ACTION: Optional[dict] = None
 
 _CONFIRM_PATTERN = re.compile(r"\b(?:yes|confirm|proceed|do it)\b", re.IGNORECASE)
 _CANCEL_PATTERN = re.compile(
-    r"\b(?:no|cancel|stop|never mind|nevermind)\b", re.IGNORECASE
+    r"\b(?:no|nope|cancel|stop|abort|don'?t|never mind|nevermind)\b",
+    re.IGNORECASE,
 )
-_TASK_STOP_WORDS = {"task", "tasks", "the", "a", "an", "my", "please", "delete", "remove"}
+_TASK_STOP_WORDS = {
+    "task",
+    "tasks",
+    "the",
+    "a",
+    "an",
+    "my",
+    "please",
+    "delete",
+    "remove",
+}
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class AssistRequest(BaseModel):
     text: str = Field(..., min_length=1, description="User spoken or typed query.")
+
+
+class CreateTaskRequest(BaseModel):
+    title: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_TASK_TITLE_LENGTH,
+        description="Short task title.",
+    )
 
 
 class AssistModelOutput(BaseModel):
@@ -88,9 +120,10 @@ class CodeHelpModelOutput(BaseModel):
 
 @contextmanager
 def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute("PRAGMA busy_timeout = 5000;")
         yield conn
     finally:
         conn.close()
@@ -98,6 +131,7 @@ def get_db_connection():
 
 def init_db() -> None:
     with get_db_connection() as conn:
+        conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tasks (
@@ -118,6 +152,41 @@ def row_to_task(row: sqlite3.Row) -> dict:
         "completed": bool(row["completed"]),
         "created_at": row["created_at"],
     }
+
+
+def _get_task_counts() -> dict[str, int]:
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END), 0) AS completed
+            FROM tasks
+            """
+        ).fetchone()
+    total = int(row["total"]) if row else 0
+    completed = int(row["completed"]) if row else 0
+    return {
+        "total": total,
+        "active": max(0, total - completed),
+        "completed": completed,
+    }
+
+
+def _get_active_document_snapshot() -> tuple[Optional[str], str]:
+    with _state_lock:
+        return active_document["name"], active_document["text"] or ""
+
+
+def _set_active_document(name: Optional[str], text: str) -> None:
+    with _state_lock:
+        active_document["name"] = name
+        active_document["text"] = text
+
+
+def _get_pending_action() -> Optional[dict]:
+    with _state_lock:
+        return dict(PENDING_ACTION) if PENDING_ACTION is not None else None
 
 
 def clean_for_speech(text: str) -> str:
@@ -184,27 +253,39 @@ def extract_document_text(
     ext = Path(filename).suffix.lower()
 
     if ext == ".pdf" or content_type == "application/pdf":
-        with pymupdf.open(stream=file_bytes, filetype="pdf") as pdf_doc:
-            pages = [page.get_text() for page in pdf_doc]
-        return "\n".join(pages).strip()
+        try:
+            with pymupdf.open(stream=file_bytes, filetype="pdf") as pdf_doc:
+                pages = [page.get_text() for page in pdf_doc]
+            return "\n".join(pages).strip()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not read that PDF file: {exc}",
+            ) from exc
 
     if (
         ext == ".docx"
         or content_type
         == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ):
-        word_doc = docx.Document(io.BytesIO(file_bytes))
-        parts: list[str] = [
-            p.text.strip() for p in word_doc.paragraphs if p.text.strip()
-        ]
-        for table in word_doc.tables:
-            for row in table.rows:
-                row_text = " | ".join(
-                    cell.text.strip() for cell in row.cells if cell.text.strip()
-                )
-                if row_text:
-                    parts.append(row_text)
-        return "\n".join(parts).strip()
+        try:
+            word_doc = docx.Document(io.BytesIO(file_bytes))
+            parts: list[str] = [
+                p.text.strip() for p in word_doc.paragraphs if p.text.strip()
+            ]
+            for table in word_doc.tables:
+                for row in table.rows:
+                    row_text = " | ".join(
+                        cell.text.strip() for cell in row.cells if cell.text.strip()
+                    )
+                    if row_text:
+                        parts.append(row_text)
+            return "\n".join(parts).strip()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not read that Word document: {exc}",
+            ) from exc
 
     if ext == ".doc":
         raise HTTPException(
@@ -225,9 +306,14 @@ def extract_document_text(
 
 
 def _get_api_keys() -> tuple[str, str]:
-    load_dotenv(BASE_DIR / ".env", override=True)
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    """Return (groq_key, gemini_key), preferring real env vars over .env fallback."""
+    file_values = dotenv_values(ENV_FILE) if ENV_FILE.is_file() else {}
+    gemini_key = (
+        os.getenv("GEMINI_API_KEY") or file_values.get("GEMINI_API_KEY") or ""
+    ).strip()
+    groq_key = (
+        os.getenv("GROQ_API_KEY") or file_values.get("GROQ_API_KEY") or ""
+    ).strip()
     return groq_key, gemini_key
 
 
@@ -291,6 +377,14 @@ def _parse_code_help_output(raw_text: str) -> CodeHelpModelOutput:
     return CodeHelpModelOutput(spoken_summary=spoken_summary, code_fix=code_fix)
 
 
+def _safe_gemini_text(response) -> str:
+    try:
+        return (response.text or "").strip()
+    except ValueError as exc:
+        logger.warning("Gemini response text unavailable: %s", exc)
+        return ""
+
+
 def _call_groq_json(
     system_prompt: str,
     user_prompt: str,
@@ -331,7 +425,7 @@ def _call_gemini_json(
             temperature=temperature,
         ),
     )
-    return parser(response.text or "")
+    return parser(_safe_gemini_text(response))
 
 
 def _call_groq_assist(
@@ -398,6 +492,7 @@ def _run_with_fallback(
         try:
             return groq_fn(system_prompt, user_prompt, groq_key), f"groq:{GROQ_MODEL}"
         except Exception as exc:
+            logger.warning("Groq call failed, attempting fallback: %s", exc)
             errors.append(f"Groq failed: {exc}")
 
     if gemini_key:
@@ -407,6 +502,7 @@ def _run_with_fallback(
                 f"gemini:{GEMINI_MODEL}",
             )
         except Exception as exc:
+            logger.warning("Gemini call failed: %s", exc)
             errors.append(f"Gemini failed: {exc}")
 
     raise HTTPException(
@@ -438,7 +534,7 @@ def _call_gemini_text(system_prompt: str, user_prompt: str, gemini_key: str) -> 
             temperature=0.3,
         ),
     )
-    return clean_for_speech(response.text or "")
+    return clean_for_speech(_safe_gemini_text(response))
 
 
 def summarize_document_for_speech(filename: str, text: str) -> str:
@@ -456,16 +552,16 @@ def summarize_document_for_speech(filename: str, text: str) -> str:
             summary = _call_groq_text(system_prompt, user_prompt, groq_key)
             if summary:
                 return summary
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Groq document summary failed: %s", exc)
 
     if gemini_key:
         try:
             summary = _call_gemini_text(system_prompt, user_prompt, gemini_key)
             if summary:
                 return summary
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Gemini document summary failed: %s", exc)
 
     word_count = len(text.split())
     preview = clean_for_speech(text[:220])
@@ -474,6 +570,24 @@ def summarize_document_for_speech(filename: str, text: str) -> str:
         f"The document starts with: {preview}. "
         "Add your Groq or Gemini API key in the backend environment file for a full AI summary, or ask a question about it now."
     )
+
+
+def _insert_task(title: str) -> dict:
+    cleaned = clean_for_speech(title)[:MAX_TASK_TITLE_LENGTH].strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Task title cannot be empty.")
+
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO tasks (title, completed) VALUES (?, 0)",
+            (cleaned,),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, title, completed, created_at FROM tasks WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+    return row_to_task(row)
 
 
 def _find_matching_tasks(target_text: Optional[str]) -> list[dict]:
@@ -529,12 +643,13 @@ def _stage_delete_task_confirmation(matched_tasks: list[dict]) -> dict:
         target_label = f"{len(matched_tasks)} matching tasks"
         description = f"Delete {len(matched_tasks)} tasks: {titles}"
 
-    PENDING_ACTION = {
-        "type": "delete_task",
-        "task_ids": [t["id"] for t in matched_tasks],
-        "titles": [t["title"] for t in matched_tasks],
-        "description": description,
-    }
+    with _state_lock:
+        PENDING_ACTION = {
+            "type": "delete_task",
+            "task_ids": [t["id"] for t in matched_tasks],
+            "titles": [t["title"] for t in matched_tasks],
+            "description": description,
+        }
     reply = (
         f"Are you sure you want to delete {target_label}? "
         "Say confirm or tap Confirm to proceed, or say cancel."
@@ -567,11 +682,12 @@ def _stage_clear_completed_confirmation() -> dict:
     count = len(rows)
     noun = "task" if count == 1 else "tasks"
     description = f"Clear {count} completed {noun}"
-    PENDING_ACTION = {
-        "type": "clear_completed",
-        "task_ids": [r["id"] for r in rows],
-        "description": description,
-    }
+    with _state_lock:
+        PENDING_ACTION = {
+            "type": "clear_completed",
+            "task_ids": [r["id"] for r in rows],
+            "description": description,
+        }
     reply = (
         f"Are you sure you want to delete {count} completed {noun}? "
         "Say confirm or tap Confirm to proceed, or say cancel."
@@ -587,17 +703,18 @@ def _stage_clear_completed_confirmation() -> dict:
 
 def _execute_pending_action() -> dict:
     global PENDING_ACTION
-    if PENDING_ACTION is None:
-        return {
-            "reply": "There is no pending action to confirm.",
-            "requires_confirmation": False,
-            "pending_description": None,
-            "action_executed": False,
-            "tasks_changed": False,
-        }
+    with _state_lock:
+        if PENDING_ACTION is None:
+            return {
+                "reply": "There is no pending action to confirm.",
+                "requires_confirmation": False,
+                "pending_description": None,
+                "action_executed": False,
+                "tasks_changed": False,
+            }
+        action = PENDING_ACTION
+        PENDING_ACTION = None
 
-    action = PENDING_ACTION
-    PENDING_ACTION = None
     action_type = action["type"]
     task_ids: list[int] = action.get("task_ids", [])
 
@@ -635,13 +752,14 @@ def _execute_pending_action() -> dict:
         "requires_confirmation": False,
         "pending_description": None,
         "action_executed": True,
-        "tasks_changed": True,
+        "tasks_changed": deleted_count > 0,
     }
 
 
 def _cancel_pending_action() -> dict:
     global PENDING_ACTION
-    PENDING_ACTION = None
+    with _state_lock:
+        PENDING_ACTION = None
     return {
         "reply": "Action cancelled.",
         "requires_confirmation": False,
@@ -659,10 +777,13 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=APP_NAME, lifespan=lifespan)
 
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -679,12 +800,44 @@ def root() -> dict:
 
 @app.get("/health")
 def health_check() -> dict:
+    doc_name, doc_text = _get_active_document_snapshot()
+    pending = _get_pending_action()
+    groq_key, gemini_key = _get_api_keys()
     return {
         "status": "ok",
         "app_name": APP_NAME,
-        "active_document": active_document["name"],
-        "pending_confirmation": PENDING_ACTION is not None,
-        "pending_description": PENDING_ACTION["description"] if PENDING_ACTION else None,
+        "active_document": doc_name,
+        "active_document_info": (
+            {
+                "name": doc_name,
+                "char_count": len(doc_text),
+                "word_count": len(doc_text.split()),
+            }
+            if doc_name
+            else None
+        ),
+        "pending_confirmation": pending is not None,
+        "pending_description": pending["description"] if pending else None,
+        "ai_configured": {
+            "groq": bool(groq_key),
+            "gemini": bool(gemini_key),
+        },
+        "task_counts": _get_task_counts(),
+    }
+
+
+@app.get("/document")
+def get_active_document() -> dict:
+    doc_name, doc_text = _get_active_document_snapshot()
+    if not doc_name:
+        return {"active_document": None}
+    return {
+        "active_document": {
+            "name": doc_name,
+            "char_count": len(doc_text),
+            "word_count": len(doc_text.split()),
+            "preview": doc_text[:400],
+        }
     }
 
 
@@ -695,6 +848,20 @@ def list_tasks() -> dict:
             "SELECT id, title, completed, created_at FROM tasks ORDER BY id DESC"
         ).fetchall()
     return {"tasks": [row_to_task(row) for row in rows]}
+
+
+@app.post("/tasks", status_code=201)
+def create_task(request: CreateTaskRequest) -> dict:
+    task = _insert_task(request.title)
+    return {
+        "task": task,
+        "reply": f"Added task {task['title']}.",
+    }
+
+
+@app.post("/tasks/request-clear-completed")
+def request_clear_completed() -> dict:
+    return _stage_clear_completed_confirmation()
 
 
 @app.post("/tasks/{task_id}/toggle")
@@ -756,14 +923,13 @@ def assist(request: AssistRequest) -> dict:
         raise HTTPException(status_code=400, detail="Input text cannot be empty.")
 
     # Deterministic guardrail check before calling any LLM.
-    if PENDING_ACTION is not None:
+    if _get_pending_action() is not None:
         if _CANCEL_PATTERN.search(user_text):
             return _cancel_pending_action()
         if _CONFIRM_PATTERN.search(user_text):
             return _execute_pending_action()
 
-    doc_name = active_document["name"]
-    doc_text = active_document["text"] or ""
+    doc_name, doc_text = _get_active_document_snapshot()
 
     system_prompt = (
         "You are Glide AI, a universal, blind-accessible voice assistant. "
@@ -821,18 +987,8 @@ def assist(request: AssistRequest) -> dict:
         result.target_text if result.intent == "add_task" else None
     )
     if result.intent == "add_task" and task_title:
-        with get_db_connection() as conn:
-            cursor = conn.execute(
-                "INSERT INTO tasks (title, completed) VALUES (?, 0)",
-                (task_title,),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT id, title, completed, created_at FROM tasks WHERE id = ?",
-                (cursor.lastrowid,),
-            ).fetchone()
-            if row is not None:
-                created_task = row_to_task(row)
+        created_task = _insert_task(task_title)
+        task_title = created_task["title"]
 
     return {
         "reply": result.reply,
@@ -856,8 +1012,9 @@ def code_help(request: CodeHelpRequest) -> dict:
     code_input = (request.code or "").strip()
     source_name = "pasted snippet"
     if not code_input:
-        code_input = (active_document["text"] or "").strip()
-        source_name = active_document["name"] or "active document"
+        doc_name, doc_text = _get_active_document_snapshot()
+        code_input = doc_text.strip()
+        source_name = doc_name or "active document"
 
     system_prompt = (
         "You are Glide AI Coding Copilot for blind and low-vision developers. "
@@ -902,9 +1059,14 @@ def code_help(request: CodeHelpRequest) -> dict:
 
 @app.post("/document")
 async def upload_document(file: UploadFile = File(...)) -> dict:
-    file_bytes = await file.read()
+    file_bytes = await file.read(MAX_DOCUMENT_BYTES + 1)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded document is empty.")
+    if len(file_bytes) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Document is too large. Please upload a file smaller than 20 MB.",
+        )
 
     filename = Path(file.filename or "document.txt").name
     extracted_text = extract_document_text(file_bytes, filename, file.content_type)
@@ -914,13 +1076,13 @@ async def upload_document(file: UploadFile = File(...)) -> dict:
             detail="No readable text could be extracted from that file.",
         )
 
-    active_document["name"] = filename
-    active_document["text"] = extracted_text
+    _set_active_document(filename, extracted_text)
 
     summary = summarize_document_for_speech(filename, extracted_text)
     return {
         "document_name": filename,
         "char_count": len(extracted_text),
+        "word_count": len(extracted_text.split()),
         "summary": summary,
         "reply": summary,
     }
@@ -928,8 +1090,7 @@ async def upload_document(file: UploadFile = File(...)) -> dict:
 
 @app.delete("/document")
 def clear_document() -> dict:
-    active_document["name"] = None
-    active_document["text"] = ""
+    _set_active_document(None, "")
     return {
         "status": "cleared",
         "active_document": None,
@@ -949,9 +1110,14 @@ async def analyze_vision(
             detail="Mode must be either 'scene' or 'ocr'.",
         )
 
-    image_bytes = await file.read()
+    image_bytes = await file.read(MAX_IMAGE_BYTES + 1)
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image is too large. Please upload an image smaller than 15 MB.",
+        )
 
     _, gemini_key = _get_api_keys()
     if not gemini_key:
@@ -986,9 +1152,11 @@ async def analyze_vision(
             config=types.GenerateContentConfig(temperature=0.2),
         )
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Gemini vision failed: {exc}") from exc
+        raise HTTPException(
+            status_code=503, detail=f"Gemini vision failed: {exc}"
+        ) from exc
 
-    reply_text = clean_for_speech(response.text or "")
+    reply_text = clean_for_speech(_safe_gemini_text(response))
     if not reply_text:
         reply_text = "I could not detect anything clear in that image."
 
