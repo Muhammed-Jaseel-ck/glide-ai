@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { cleanTextForSpeech } from '../utils/glideModels.js';
 
 function clampRate(multiplier) {
   return Math.min(1.8, Math.max(0.25, multiplier));
@@ -9,13 +10,77 @@ function getSpeechRecognitionCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
+const PREMIUM_VOICE_HINTS = [
+  'aria',
+  'jenny',
+  'guy',
+  'ava',
+  'allison',
+  'samantha',
+  'daniel',
+  'karen',
+  'moira',
+  'serena',
+  'rishi',
+  'google us english',
+  'google uk english',
+  'libby',
+  'sonia',
+  'ryan',
+  'neerja',
+  'prabhat',
+];
+
+function scoreVoice(voice) {
+  if (!voice) return -1000;
+  const lang = String(voice.lang || '').toLowerCase();
+  const name = String(voice.name || '').toLowerCase();
+  let score = 0;
+
+  if (lang === 'en-us') score += 50;
+  else if (lang === 'en-gb') score += 45;
+  else if (lang === 'en-in') score += 44;
+  else if (lang.startsWith('en')) score += 35;
+  else score -= 40;
+
+  if (name.includes('natural')) score += 120;
+  if (name.includes('neural')) score += 110;
+  if (name.includes('online')) score += 90;
+  if (name.includes('google')) score += 85;
+  if (name.includes('premium') || name.includes('enhanced')) score += 70;
+  if (PREMIUM_VOICE_HINTS.some((hint) => name.includes(hint))) score += 45;
+
+  if (name.includes('espeak') || name.includes('compact') || name.includes('eloquence')) {
+    score -= 80;
+  }
+  if (voice.default) score += 5;
+
+  return score;
+}
+
+function getSortedEnglishVoices() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  try {
+    const all = window.speechSynthesis.getVoices() || [];
+    const english = all.filter((v) => String(v.lang || '').toLowerCase().startsWith('en'));
+    const list = english.length > 0 ? english : all;
+    return [...list].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+  } catch {
+    return [];
+  }
+}
+
 export function useSpeech(voiceSettings) {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [recognizedWords, setRecognizedWords] = useState('');
+  const [availableVoices, setAvailableVoices] = useState(() => getSortedEnglishVoices());
 
   const voiceSettingsRef = useRef(voiceSettings);
   voiceSettingsRef.current = voiceSettings;
+
+  const voicesRef = useRef(availableVoices);
+  voicesRef.current = availableVoices;
 
   const speakGenRef = useRef(0);
   const speakResolveRef = useRef(null);
@@ -33,6 +98,36 @@ export function useSpeech(voiceSettings) {
     onError: null,
   });
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
+    const refreshVoices = () => {
+      const sorted = getSortedEnglishVoices();
+      setAvailableVoices(sorted);
+      voicesRef.current = sorted;
+    };
+    refreshVoices();
+    const synth = window.speechSynthesis;
+    if (typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', refreshVoices);
+      return () => synth.removeEventListener('voiceschanged', refreshVoices);
+    }
+    synth.onvoiceschanged = refreshVoices;
+    return () => {
+      if (synth.onvoiceschanged === refreshVoices) synth.onvoiceschanged = null;
+    };
+  }, []);
+
+  const pickBestVoice = useCallback(() => {
+    const list = voicesRef.current.length > 0 ? voicesRef.current : getSortedEnglishVoices();
+    if (!list.length) return null;
+    const preferredName = String(voiceSettingsRef.current.voiceName || '').trim();
+    if (preferredName) {
+      const match = list.find((v) => v.name === preferredName);
+      if (match) return match;
+    }
+    return list[0];
+  }, []);
+
   const clearSpeakFallback = useCallback(() => {
     if (speakFallbackTimerRef.current !== null) {
       clearTimeout(speakFallbackTimerRef.current);
@@ -40,14 +135,17 @@ export function useSpeech(voiceSettings) {
     }
   }, []);
 
-  const resolvePendingSpeak = useCallback((completed) => {
-    clearSpeakFallback();
-    if (speakResolveRef.current) {
-      const done = speakResolveRef.current;
-      speakResolveRef.current = null;
-      done(completed);
-    }
-  }, [clearSpeakFallback]);
+  const resolvePendingSpeak = useCallback(
+    (completed) => {
+      clearSpeakFallback();
+      if (speakResolveRef.current) {
+        const done = speakResolveRef.current;
+        speakResolveRef.current = null;
+        done(completed);
+      }
+    },
+    [clearSpeakFallback]
+  );
 
   const clearTimers = useCallback(() => {
     if (maxListenTimerRef.current !== null) {
@@ -74,14 +172,14 @@ export function useSpeech(voiceSettings) {
   }, [resolvePendingSpeak]);
 
   /**
-   * Speaks text via Web Speech Synthesis.
+   * Speaks text clearly via the highest-quality available browser voice.
    * Resolves to `true` when playback finishes normally, or `false` if skipped/cancelled/unavailable.
    */
   const speak = useCallback(
-    async (text, { force = false, rateOverride = null } = {}) => {
+    async (text, { force = false, rateOverride = null, voiceNameOverride = null } = {}) => {
       if (!force && !voiceSettingsRef.current.autoSpeak) return false;
-      const trimmed = String(text ?? '').trim();
-      if (!trimmed) return false;
+      const cleaned = cleanTextForSpeech(text);
+      if (!cleaned) return false;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
 
       stopSpeaking();
@@ -104,8 +202,23 @@ export function useSpeech(voiceSettings) {
         };
 
         try {
-          const utterance = new SpeechSynthesisUtterance(trimmed);
-          utterance.lang = 'en-US';
+          const synth = window.speechSynthesis;
+          // Chrome/Android can leave speechSynthesis paused across tab switches.
+          if (synth.paused) synth.resume();
+
+          const utterance = new SpeechSynthesisUtterance(cleaned);
+          const list = voicesRef.current.length > 0 ? voicesRef.current : getSortedEnglishVoices();
+          const chosenVoice = voiceNameOverride
+            ? list.find((v) => v.name === voiceNameOverride) || pickBestVoice()
+            : pickBestVoice();
+
+          if (chosenVoice) {
+            utterance.voice = chosenVoice;
+            utterance.lang = chosenVoice.lang || 'en-US';
+          } else {
+            utterance.lang = 'en-US';
+          }
+
           const rate = clampRate(
             rateOverride ?? voiceSettingsRef.current.speechRateMultiplier
           );
@@ -120,20 +233,23 @@ export function useSpeech(voiceSettings) {
           utterance.onerror = () => finish(false);
 
           // Safety timer in case mobile/desktop browsers drop utterance.onend.
-          const wordCount = trimmed.split(/\s+/).length;
-          const maxDurationMs = Math.max(4500, Math.round((wordCount * 480) / Math.max(0.6, rate)) + 3500);
+          const wordCount = cleaned.split(/\s+/).length;
+          const maxDurationMs = Math.max(
+            4500,
+            Math.round((wordCount * 480) / Math.max(0.6, rate)) + 3500
+          );
           speakFallbackTimerRef.current = setTimeout(() => {
             finish(true);
           }, maxDurationMs);
 
           setIsSpeaking(true);
-          window.speechSynthesis.speak(utterance);
+          synth.speak(utterance);
         } catch {
           finish(false);
         }
       });
     },
-    [resolvePendingSpeak, stopSpeaking]
+    [pickBestVoice, resolvePendingSpeak, stopSpeaking]
   );
 
   const finalizeSession = useCallback(
@@ -201,7 +317,7 @@ export function useSpeech(voiceSettings) {
   }, [finalizeSession]);
 
   const startListening = useCallback(
-    ({ onResult, onFinal, onEnd, onError, pauseMs = 3000, maxListenMs = 30000 } = {}) => {
+    ({ onResult, onFinal, onEnd, onError, pauseMs = 2200, maxListenMs = 30000 } = {}) => {
       const SpeechRecognition = getSpeechRecognitionCtor();
       if (!SpeechRecognition) {
         return false;
@@ -225,16 +341,17 @@ export function useSpeech(voiceSettings) {
       recognition.maxAlternatives = 1;
 
       recognition.onresult = (event) => {
-        let fullTranscript = '';
+        const parts = [];
         let hasFinal = false;
         for (let i = 0; i < event.results.length; i += 1) {
           const result = event.results[i];
           if (result && result[0]) {
-            fullTranscript += result[0].transcript;
+            const piece = String(result[0].transcript || '').trim();
+            if (piece) parts.push(piece);
             if (result.isFinal) hasFinal = true;
           }
         }
-        const cleaned = fullTranscript.trim();
+        const cleaned = parts.join(' ').trim();
         latestTranscriptRef.current = cleaned;
         setRecognizedWords(cleaned);
         sessionCallbacksRef.current.onResult?.(cleaned, hasFinal);
@@ -292,6 +409,7 @@ export function useSpeech(voiceSettings) {
     isSpeaking,
     isListening,
     recognizedWords,
+    availableVoices,
     speechSupported: Boolean(getSpeechRecognitionCtor()),
     speak,
     stopSpeaking,

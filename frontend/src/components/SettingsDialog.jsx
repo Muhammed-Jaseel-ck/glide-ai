@@ -13,6 +13,7 @@ export function SettingsDialog({
   initialUrl,
   defaultUrl,
   initialVoiceSettings,
+  availableVoices = [],
   initialHistoryRetention,
   initialHealth,
   theme,
@@ -261,6 +262,34 @@ export function SettingsDialog({
           />
         </label>
 
+        <label
+          htmlFor="voice-select"
+          className="switch-title"
+          style={{ display: 'block', marginTop: 14 }}
+        >
+          Speaking voice
+        </label>
+        <select
+          id="voice-select"
+          name="voiceName"
+          className="field-select"
+          style={{ marginTop: 6 }}
+          value={voiceSettings.voiceName || ''}
+          onChange={(e) =>
+            setVoiceSettings((prev) => ({
+              ...prev,
+              voiceName: e.target.value,
+            }))
+          }
+        >
+          <option value="">Auto (clearest natural voice)</option>
+          {availableVoices.map((voice) => (
+            <option key={`${voice.name}-${voice.lang}`} value={voice.name}>
+              {voice.name} ({voice.lang})
+            </option>
+          ))}
+        </select>
+
         <div className="rate-row">
           <label htmlFor="speech-rate-slider" className="switch-title">
             Speech rate
@@ -291,7 +320,12 @@ export function SettingsDialog({
           type="button"
           className="btn-ghost"
           style={{ paddingLeft: 0 }}
-          onClick={() => onTestVoice(voiceSettings.speechRateMultiplier)}
+          onClick={() =>
+            onTestVoice(
+              voiceSettings.speechRateMultiplier,
+              voiceSettings.voiceName
+            )
+          }
         >
           <Volume2
             size={15}

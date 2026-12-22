@@ -481,14 +481,24 @@ def _call_groq_assist(
 def _call_gemini_assist(
     system_prompt: str, user_prompt: str, gemini_key: str
 ) -> AssistModelOutput:
-    return _call_gemini_json(
-        system_prompt,
-        user_prompt,
-        gemini_key,
-        AssistModelOutput,
-        _parse_assist_output,
-        temperature=0.4,
-    )
+    try:
+        return _call_gemini_json(
+            system_prompt,
+            user_prompt,
+            gemini_key,
+            AssistModelOutput,
+            _parse_assist_output,
+            temperature=0.5,
+        )
+    except Exception as json_exc:
+        logger.warning(
+            "Gemini structured assist failed (%s); retrying plain text.",
+            json_exc,
+        )
+        plain_reply = _call_gemini_text(system_prompt, user_prompt, gemini_key)
+        if not plain_reply:
+            raise json_exc
+        return AssistModelOutput(reply=plain_reply, intent="none")
 
 
 def _call_groq_code_help(
@@ -526,17 +536,10 @@ def _run_with_fallback(
     if not groq_key and not gemini_key:
         raise HTTPException(
             status_code=503,
-            detail="No API keys configured. Add GROQ_API_KEY or GEMINI_API_KEY to backend/.env.",
+            detail="No API keys configured. Add GEMINI_API_KEY or GROQ_API_KEY to backend/.env.",
         )
 
     errors: list[str] = []
-    if groq_key:
-        try:
-            return groq_fn(system_prompt, user_prompt, groq_key), f"groq:{GROQ_MODEL}"
-        except Exception as exc:
-            logger.warning("Groq call failed, attempting fallback: %s", exc)
-            errors.append(f"Groq failed: {exc}")
-
     if gemini_key:
         try:
             return (
@@ -544,8 +547,15 @@ def _run_with_fallback(
                 f"gemini:{GEMINI_MODEL}",
             )
         except Exception as exc:
-            logger.warning("Gemini call failed: %s", exc)
+            logger.warning("Gemini call failed, attempting Groq fallback: %s", exc)
             errors.append(f"Gemini failed: {exc}")
+
+    if groq_key:
+        try:
+            return groq_fn(system_prompt, user_prompt, groq_key), f"groq:{GROQ_MODEL}"
+        except Exception as exc:
+            logger.warning("Groq call failed: %s", exc)
+            errors.append(f"Groq failed: {exc}")
 
     raise HTTPException(
         status_code=503,
@@ -588,14 +598,6 @@ def summarize_document_for_speech(filename: str, text: str) -> str:
     )
     user_prompt = f"Document filename: {filename}\n\nDocument content:\n{excerpt}"
 
-    if groq_key:
-        try:
-            summary = _call_groq_text(system_prompt, user_prompt, groq_key)
-            if summary:
-                return summary
-        except Exception as exc:
-            logger.warning("Groq document summary failed: %s", exc)
-
     if gemini_key:
         try:
             summary = _call_gemini_text(system_prompt, user_prompt, gemini_key)
@@ -603,6 +605,14 @@ def summarize_document_for_speech(filename: str, text: str) -> str:
                 return summary
         except Exception as exc:
             logger.warning("Gemini document summary failed: %s", exc)
+
+    if groq_key:
+        try:
+            summary = _call_groq_text(system_prompt, user_prompt, groq_key)
+            if summary:
+                return summary
+        except Exception as exc:
+            logger.warning("Groq document summary failed: %s", exc)
 
     word_count = len(text.split())
     preview = clean_for_speech(text[:220])
@@ -673,73 +683,89 @@ def _find_matching_tasks(target_text: Optional[str]) -> list[dict]:
     return [task for score, task in scored if score == top_score]
 
 
-def _stage_delete_task_confirmation(matched_tasks: list[dict]) -> dict:
-    global PENDING_ACTION
-    if len(matched_tasks) == 1:
-        task = matched_tasks[0]
-        target_label = task["title"]
-        description = f"Delete task: {target_label}"
-    else:
-        titles = ", ".join(t["title"] for t in matched_tasks)
-        target_label = f"{len(matched_tasks)} matching tasks"
-        description = f"Delete {len(matched_tasks)} tasks: {titles}"
-
-    with _state_lock:
-        PENDING_ACTION = {
-            "type": "delete_task",
-            "task_ids": [t["id"] for t in matched_tasks],
-            "titles": [t["title"] for t in matched_tasks],
-            "description": description,
+def _delete_tasks_by_ids(
+    task_ids: list[int],
+    action_type: str = "delete_task",
+    titles: Optional[list[str]] = None,
+) -> dict:
+    if not task_ids:
+        return {
+            "reply": "No matching tasks remained to delete.",
+            "requires_confirmation": False,
+            "pending_description": None,
+            "action_executed": False,
+            "tasks_changed": False,
+            "new_task": None,
+            "task": None,
         }
-    reply = (
-        f"Are you sure you want to delete {target_label}? "
-        "Say confirm or tap Confirm to proceed, or say cancel."
-    )
+
+    placeholders = ",".join("?" for _ in task_ids)
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            f"DELETE FROM tasks WHERE id IN ({placeholders})",
+            task_ids,
+        )
+        conn.commit()
+        deleted_count = cursor.rowcount
+
+    if action_type == "clear_completed":
+        noun = "task" if deleted_count == 1 else "tasks"
+        reply = f"Cleared {deleted_count} completed {noun}."
+    else:
+        title_list = titles or []
+        if deleted_count == 1 and len(title_list) == 1:
+            reply = f"Deleted task {title_list[0]}."
+        else:
+            noun = "task" if deleted_count == 1 else "tasks"
+            reply = f"Deleted {deleted_count} {noun}."
+
     return {
         "reply": reply,
-        "requires_confirmation": True,
-        "pending_description": description,
+        "requires_confirmation": False,
+        "pending_description": None,
+        "action_executed": deleted_count > 0,
+        "tasks_changed": deleted_count > 0,
         "new_task": None,
         "task": None,
     }
 
 
-def _stage_clear_completed_confirmation() -> dict:
+def _delete_tasks_immediately(matched_tasks: list[dict]) -> dict:
+    global PENDING_ACTION
+    with _state_lock:
+        PENDING_ACTION = None
+    return _delete_tasks_by_ids(
+        task_ids=[t["id"] for t in matched_tasks],
+        action_type="delete_task",
+        titles=[t["title"] for t in matched_tasks],
+    )
+
+
+def _clear_completed_immediately() -> dict:
     global PENDING_ACTION
     with get_db_connection() as conn:
         rows = conn.execute(
             "SELECT id, title, completed, created_at FROM tasks WHERE completed = 1 ORDER BY id DESC"
         ).fetchall()
 
+    with _state_lock:
+        PENDING_ACTION = None
+
     if not rows:
         return {
             "reply": "There are no completed tasks to clear.",
             "requires_confirmation": False,
             "pending_description": None,
+            "action_executed": False,
+            "tasks_changed": False,
             "new_task": None,
             "task": None,
         }
 
-    count = len(rows)
-    noun = "task" if count == 1 else "tasks"
-    description = f"Clear {count} completed {noun}"
-    with _state_lock:
-        PENDING_ACTION = {
-            "type": "clear_completed",
-            "task_ids": [r["id"] for r in rows],
-            "description": description,
-        }
-    reply = (
-        f"Are you sure you want to delete {count} completed {noun}? "
-        "Say confirm or tap Confirm to proceed, or say cancel."
+    return _delete_tasks_by_ids(
+        task_ids=[r["id"] for r in rows],
+        action_type="clear_completed",
     )
-    return {
-        "reply": reply,
-        "requires_confirmation": True,
-        "pending_description": description,
-        "new_task": None,
-        "task": None,
-    }
 
 
 def _execute_pending_action() -> dict:
@@ -756,45 +782,11 @@ def _execute_pending_action() -> dict:
         action = PENDING_ACTION
         PENDING_ACTION = None
 
-    action_type = action["type"]
-    task_ids: list[int] = action.get("task_ids", [])
-
-    if not task_ids:
-        return {
-            "reply": "No matching tasks remained to update.",
-            "requires_confirmation": False,
-            "pending_description": None,
-            "action_executed": False,
-            "tasks_changed": False,
-        }
-
-    placeholders = ",".join("?" for _ in task_ids)
-    with get_db_connection() as conn:
-        cursor = conn.execute(
-            f"DELETE FROM tasks WHERE id IN ({placeholders})",
-            task_ids,
-        )
-        conn.commit()
-        deleted_count = cursor.rowcount
-
-    if action_type == "clear_completed":
-        noun = "task" if deleted_count == 1 else "tasks"
-        reply = f"Cleared {deleted_count} completed {noun}."
-    else:
-        titles = action.get("titles", [])
-        if deleted_count == 1 and len(titles) == 1:
-            reply = f"Deleted task {titles[0]}."
-        else:
-            noun = "task" if deleted_count == 1 else "tasks"
-            reply = f"Deleted {deleted_count} {noun}."
-
-    return {
-        "reply": reply,
-        "requires_confirmation": False,
-        "pending_description": None,
-        "action_executed": True,
-        "tasks_changed": deleted_count > 0,
-    }
+    return _delete_tasks_by_ids(
+        task_ids=action.get("task_ids", []),
+        action_type=action["type"],
+        titles=action.get("titles", []),
+    )
 
 
 def _cancel_pending_action() -> dict:
@@ -902,7 +894,7 @@ def create_task(request: CreateTaskRequest) -> dict:
 
 @app.post("/tasks/request-clear-completed")
 def request_clear_completed() -> dict:
-    return _stage_clear_completed_confirmation()
+    return _clear_completed_immediately()
 
 
 @app.post("/tasks/{task_id}/toggle")
@@ -944,7 +936,12 @@ def request_delete_task(task_id: int) -> dict:
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Task not found.")
-    return _stage_delete_task_confirmation([row_to_task(row)])
+    return _delete_tasks_immediately([row_to_task(row)])
+
+
+@app.delete("/tasks/{task_id}")
+def delete_task(task_id: int) -> dict:
+    return request_delete_task(task_id)
 
 
 @app.post("/confirm")
@@ -973,16 +970,19 @@ def assist(request: AssistRequest) -> dict:
     doc_name, doc_text = _get_active_document_snapshot()
 
     system_prompt = (
-        "You are Glide AI, a universal, blind-accessible voice assistant. "
-        "Keep every answer concise, clear, and optimized for spoken text-to-speech audio. "
-        "Never use markdown symbols such as asterisks, hashtags, backticks, underscores, or bullet lists. "
+        "You are Glide AI, a friendly, helpful, blind-accessible voice assistant powered by Gemini. "
+        "Always reply directly to whatever the user asks—questions, conversation, advice, coding, math, "
+        "daily help, or commands—in clear, natural spoken English. Never leave the reply blank. "
+        "Keep every answer concise (1 to 3 clear sentences unless the user asks for detail) and optimized "
+        "for text-to-speech audio. Never use markdown symbols such as asterisks, hashtags, backticks, "
+        "underscores, emojis, or bullet lists. "
         "Always reply with a valid JSON object containing these keys: "
         '"reply" (concise spoken string), '
         '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
         '"target_text" (short task title for add_task, search text for delete_task, or null), and '
         '"new_task" (same short task title when intent is add_task, otherwise null). '
-        "Never claim you already deleted a task; when the user asks to delete a task or clear completed tasks, "
-        'set intent to "delete_task" or "clear_completed" and set target_text appropriately.'
+        "No confirmation is needed to delete tasks or clear completed tasks: when the user asks to delete a task "
+        'or clear completed tasks, set intent to "delete_task" or "clear_completed" and set target_text appropriately.'
     )
 
     if doc_name and doc_text:
@@ -1010,18 +1010,20 @@ def assist(request: AssistRequest) -> dict:
                 "reply": "I could not find a matching task to delete.",
                 "requires_confirmation": False,
                 "pending_description": None,
+                "action_executed": False,
+                "tasks_changed": False,
                 "new_task": None,
                 "task": None,
                 "provider": provider_used,
             }
-        staged = _stage_delete_task_confirmation(matched)
-        staged["provider"] = provider_used
-        return staged
+        deleted = _delete_tasks_immediately(matched)
+        deleted["provider"] = provider_used
+        return deleted
 
     if result.intent == "clear_completed":
-        staged = _stage_clear_completed_confirmation()
-        staged["provider"] = provider_used
-        return staged
+        cleared = _clear_completed_immediately()
+        cleared["provider"] = provider_used
+        return cleared
 
     created_task = None
     task_title = result.new_task or (

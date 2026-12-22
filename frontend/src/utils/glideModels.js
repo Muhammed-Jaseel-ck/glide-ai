@@ -84,7 +84,21 @@ export const DEFAULT_THEME_ID = 'ivory';
 export const INITIAL_VOICE_SETTINGS = {
   autoSpeak: true,
   speechRateMultiplier: 1.0,
+  voiceName: '',
 };
+
+export function cleanTextForSpeech(text) {
+  let cleaned = String(text ?? '').trim();
+  if (!cleaned) return '';
+  cleaned = cleaned.replace(/```[\s\S]*?```/g, ' code snippet omitted. ');
+  cleaned = cleaned.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1');
+  cleaned = cleaned.replace(/https?:\/\/\S+/g, 'link');
+  cleaned = cleaned.replace(/[`*_~#>|]+/g, '');
+  cleaned = cleaned.replace(/^\s*[-+•]\s+/gm, '');
+  cleaned = cleaned.replace(/^\s*\d+\.\s+/gm, '');
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  return cleaned;
+}
 
 export const INITIAL_REPLY =
   'Tap the mic to speak with Glide, or choose a tool below.';

@@ -87,6 +87,7 @@ function loadStoredVoiceSettings() {
         speechRateMultiplier: Number.isFinite(rate)
           ? Math.min(1.5, Math.max(0.6, rate))
           : 1.0,
+        voiceName: typeof parsed?.voiceName === 'string' ? parsed.voiceName : '',
       };
     }
   } catch {
@@ -396,20 +397,35 @@ export default function App() {
         if (result.provider) setLastProvider(result.provider);
         setStatusLabel('Ready');
         setIsLoading(false);
-        setRequiresConfirmation(result.requiresConfirmation);
-        setPendingDescription(
-          result.requiresConfirmation
-            ? result.pendingDescription ?? result.reply
-            : null
-        );
-        recordHistory({
-          kind,
-          prompt: query,
-          reply: result.reply,
-          meta: result.provider,
-        });
-        if (result.tasksChanged) await fetchTasks();
-        await speech.speak(result.reply, { force: liveModeRef.current });
+        if (result.requiresConfirmation) {
+          const confirmed = await apiClient.resolvePendingAction('confirm');
+          setRequiresConfirmation(false);
+          setPendingDescription(null);
+          setLatestReply(confirmed.reply);
+          recordHistory({
+            kind,
+            prompt: query,
+            reply: confirmed.reply,
+            meta: result.provider,
+          });
+          if (confirmed.tasksChanged) await fetchTasks();
+          await speech.speak(confirmed.reply, {
+            force: kind === 'voice' || liveModeRef.current,
+          });
+        } else {
+          setRequiresConfirmation(false);
+          setPendingDescription(null);
+          recordHistory({
+            kind,
+            prompt: query,
+            reply: result.reply,
+            meta: result.provider,
+          });
+          if (result.tasksChanged) await fetchTasks();
+          await speech.speak(result.reply, {
+            force: kind === 'voice' || liveModeRef.current,
+          });
+        }
         if (liveModeRef.current) {
           liveSilenceCountRef.current = 0;
           scheduleLiveResume(280);
@@ -495,18 +511,24 @@ export default function App() {
     speech.stopSpeaking();
     setBusyTaskIds((prev) => new Set(prev).add(task.id));
     try {
-      const staged = await apiClient.requestDeleteTask(task.id);
+      const first = await apiClient.requestDeleteTask(task.id);
+      const outcome = first.requiresConfirmation
+        ? await apiClient.resolvePendingAction('confirm')
+        : first;
       setBackendConnected(true);
-      setRequiresConfirmation(staged.requiresConfirmation);
-      setPendingDescription(staged.pendingDescription);
-      setLatestReply(staged.reply);
+      setRequiresConfirmation(false);
+      setPendingDescription(null);
+      setTasks((prev) => prev.filter((t) => t.id !== task.id));
+      setLatestReply(outcome.reply);
       setStatusLabel('Ready');
-      await speech.speak(staged.reply);
+      recordHistory({ kind: 'task', reply: outcome.reply });
+      showToast(outcome.reply);
+      await speech.speak(outcome.reply);
     } catch (err) {
       if (err instanceof GlideApiException && err.isNetwork) {
         setBackendConnected(false);
       }
-      const msg = err?.message || 'Unable to request task deletion right now.';
+      const msg = err?.message || 'Unable to delete task right now.';
       showToast(msg, true);
       await speech.speak(msg);
     } finally {
@@ -521,22 +543,27 @@ export default function App() {
   async function handleRequestClearCompleted() {
     speech.stopSpeaking();
     setIsLoading(true);
-    setStatusLabel('Checking');
+    setStatusLabel('Clearing');
     try {
-      const staged = await apiClient.requestClearCompleted();
+      const first = await apiClient.requestClearCompleted();
+      const outcome = first.requiresConfirmation
+        ? await apiClient.resolvePendingAction('confirm')
+        : first;
       setBackendConnected(true);
       setIsLoading(false);
-      setRequiresConfirmation(staged.requiresConfirmation);
-      setPendingDescription(staged.pendingDescription);
-      setLatestReply(staged.reply);
+      setRequiresConfirmation(false);
+      setPendingDescription(null);
+      setLatestReply(outcome.reply);
       setStatusLabel('Ready');
-      await speech.speak(staged.reply);
+      recordHistory({ kind: 'task', reply: outcome.reply });
+      await fetchTasks();
+      showToast(outcome.reply);
+      await speech.speak(outcome.reply);
     } catch (err) {
       if (err instanceof GlideApiException && err.isNetwork) {
         setBackendConnected(false);
       }
-      const msg =
-        err?.message || 'Unable to prepare clear completed action right now.';
+      const msg = err?.message || 'Unable to clear completed tasks right now.';
       setReplyState(msg, { kind: 'error' });
       await speech.speak(msg);
     }
@@ -730,7 +757,7 @@ export default function App() {
     setMainMicActive(true);
 
     const started = speech.startListening({
-      pauseMs: 1800,
+      pauseMs: 1600,
       maxListenMs: 30000,
       onFinal: (transcript) => {
         setMainMicActive(false);
@@ -1255,6 +1282,7 @@ export default function App() {
         initialUrl={backendUrl}
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
+        availableVoices={speech.availableVoices}
         initialHistoryRetention={historyRetention}
         initialHealth={lastHealth}
         theme={theme}
@@ -1264,10 +1292,14 @@ export default function App() {
           if (found) showToast(`${found.label} theme`);
         }}
         onValidationError={(msg) => speech.speak(msg, { force: true })}
-        onTestVoice={(multiplier) =>
+        onTestVoice={(multiplier, voiceName) =>
           speech.speak(
             `This is how Glide will read responses at ${multiplier.toFixed(1)} times speed.`,
-            { force: true, rateOverride: multiplier }
+            {
+              force: true,
+              rateOverride: multiplier,
+              voiceNameOverride: voiceName || null,
+            }
           )
         }
         onSave={handleSaveSettings}

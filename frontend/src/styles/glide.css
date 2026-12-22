@@ -1587,10 +1587,15 @@ textarea:focus-visible {
 }
 
 .modal-actions {
+  position: sticky;
+  bottom: -20px;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 20px;
+  margin: 18px -22px -20px;
+  padding: 12px 22px max(16px, env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 /* Theme Picker */

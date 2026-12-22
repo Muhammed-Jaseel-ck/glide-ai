@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -37,40 +38,89 @@ class GlideBackendTests(unittest.TestCase):
         self.assertEqual(doc_res.status_code, 200)
         self.assertIsNone(doc_res.json()["active_document"])
 
-    def test_task_crud_and_guarded_delete_flow(self) -> None:
+    def test_task_crud_and_instant_delete_flow(self) -> None:
         create_res = self.client.post("/tasks", json={"title": "Buy groceries"})
         self.assertEqual(create_res.status_code, 201)
         task = create_res.json()["task"]
         self.assertEqual(task["title"], "Buy groceries")
         self.assertFalse(task["completed"])
 
-        list_res = self.client.get("/tasks")
-        self.assertEqual(len(list_res.json()["tasks"]), 1)
-
-        toggle_res = self.client.post(f"/tasks/{task['id']}/toggle")
-        self.assertEqual(toggle_res.status_code, 200)
-        self.assertTrue(toggle_res.json()["task"]["completed"])
-
-        # Request delete -> does not delete until confirmed
+        # Immediate delete via POST /request-delete (no confirmation)
         req_del = self.client.post(f"/tasks/{task['id']}/request-delete")
         self.assertEqual(req_del.status_code, 200)
-        self.assertTrue(req_del.json()["requires_confirmation"])
-        self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 1)
+        self.assertFalse(req_del.json()["requires_confirmation"])
+        self.assertTrue(req_del.json()["action_executed"])
+        self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 0)
 
-        # Deterministic cancel guardrail via /assist ("don't do it")
-        cancel_res = self.client.post("/assist", json={"text": "don't do it"})
-        self.assertEqual(cancel_res.status_code, 200)
-        self.assertFalse(cancel_res.json()["action_executed"])
-        self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 1)
+        # Create one completed and one active task, then clear completed immediately
+        done_task = self.client.post("/tasks", json={"title": "Old task"}).json()["task"]
+        active_task = self.client.post("/tasks", json={"title": "Keep me"}).json()["task"]
+        self.client.post(f"/tasks/{done_task['id']}/toggle")
 
-        # Clear completed flow -> confirm deletes completed task
-        clear_req = self.client.post("/tasks/request-clear-completed")
-        self.assertEqual(clear_req.status_code, 200)
-        self.assertTrue(clear_req.json()["requires_confirmation"])
+        clear_res = self.client.post("/tasks/request-clear-completed")
+        self.assertEqual(clear_res.status_code, 200)
+        self.assertFalse(clear_res.json()["requires_confirmation"])
+        self.assertTrue(clear_res.json()["action_executed"])
+        remaining = self.client.get("/tasks").json()["tasks"]
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["id"], active_task["id"])
 
-        confirm_res = self.client.post("/confirm")
-        self.assertEqual(confirm_res.status_code, 200)
-        self.assertTrue(confirm_res.json()["action_executed"])
+        # Direct REST DELETE /tasks/{id}
+        del_res = self.client.delete(f"/tasks/{active_task['id']}")
+        self.assertEqual(del_res.status_code, 200)
+        self.assertTrue(del_res.json()["action_executed"])
+        self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 0)
+
+    def test_gemini_is_primary_provider_with_groq_fallback(self) -> None:
+        calls: list[str] = []
+
+        def fake_gemini(_sys: str, _usr: str, _key: str):
+            calls.append("gemini")
+            return glide_main.AssistModelOutput(reply="Hi from Gemini!", intent="none")
+
+        def fake_groq(_sys: str, _usr: str, _key: str):
+            calls.append("groq")
+            return glide_main.AssistModelOutput(reply="Hi from Groq!", intent="none")
+
+        with patch.object(glide_main, "_get_api_keys", return_value=("g-key", "gem-key")):
+            result, provider = glide_main._run_with_fallback(
+                fake_groq, fake_gemini, "sys", "hello"
+            )
+            self.assertEqual(calls, ["gemini"])
+            self.assertTrue(provider.startswith("gemini:"))
+            self.assertEqual(result.reply, "Hi from Gemini!")
+
+            calls.clear()
+
+            def failing_gemini(_sys: str, _usr: str, _key: str):
+                calls.append("gemini")
+                raise RuntimeError("boom")
+
+            result2, provider2 = glide_main._run_with_fallback(
+                fake_groq, failing_gemini, "sys", "hello"
+            )
+            self.assertEqual(calls, ["gemini", "groq"])
+            self.assertTrue(provider2.startswith("groq:"))
+            self.assertEqual(result2.reply, "Hi from Groq!")
+
+    def test_assist_delete_task_executes_immediately(self) -> None:
+        self.client.post("/tasks", json={"title": "Call mom"})
+        mocked = glide_main.AssistModelOutput(
+            reply="Deleting Call mom.",
+            intent="delete_task",
+            target_text="Call mom",
+        )
+        with patch.object(
+            glide_main,
+            "_run_with_fallback",
+            return_value=(mocked, "gemini:gemini-3.5-flash-lite"),
+        ):
+            res = self.client.post("/assist", json={"text": "delete call mom"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertFalse(body["requires_confirmation"])
+        self.assertTrue(body["action_executed"])
+        self.assertTrue(body["tasks_changed"])
         self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 0)
 
     def test_corrupted_pdf_returns_400(self) -> None:
