@@ -462,7 +462,7 @@ export default function App() {
         }
       }
     },
-    [aiClient, aiProvider, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
+    [apiClient, aiProvider, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
   );
 
   async function handleCreateTask(title) {
