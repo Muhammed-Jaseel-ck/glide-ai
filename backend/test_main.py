@@ -123,6 +123,29 @@ class GlideBackendTests(unittest.TestCase):
         self.assertTrue(body["tasks_changed"])
         self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 0)
 
+    def test_gemini_assist_plain_fallback_uses_non_json_prompt(self) -> None:
+        seen_prompts: list[str] = []
+
+        def fake_text(sys_prompt: str, _usr_prompt: str, _key: str) -> str:
+            seen_prompts.append(sys_prompt)
+            return "Hello there, how can I help you today?"
+
+        with (
+            patch.object(glide_main, "_call_gemini_json", side_effect=RuntimeError("schema err")),
+            patch.object(glide_main, "_generate_gemini_content", side_effect=RuntimeError("json err")),
+            patch.object(glide_main, "_call_gemini_text", side_effect=fake_text),
+        ):
+            out = glide_main._call_gemini_assist(
+                "Return valid JSON object with keys reply, intent",
+                "User request: hi",
+                "fake-key",
+            )
+        self.assertEqual(out.reply, "Hello there, how can I help you today?")
+        self.assertEqual(out.intent, "none")
+        self.assertTrue(len(seen_prompts) == 1)
+        self.assertIn("Never return JSON", seen_prompts[0])
+        self.assertNotIn("{", out.reply)
+
     def test_corrupted_pdf_returns_400(self) -> None:
         res = self.client.post(
             "/document",

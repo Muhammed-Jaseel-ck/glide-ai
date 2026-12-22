@@ -478,6 +478,14 @@ def _call_groq_assist(
     )
 
 
+_PLAIN_ASSIST_SYSTEM_PROMPT = (
+    "You are Glide AI, a friendly, helpful, blind-accessible voice assistant powered by Gemini. "
+    "Answer the user directly in 1 to 3 clear, natural spoken sentences. "
+    "Output plain spoken English only. Never return JSON, braces, field names, markdown, "
+    "asterisks, hashtags, backticks, underscores, bullet lists, or emojis."
+)
+
+
 def _call_gemini_assist(
     system_prompt: str, user_prompt: str, gemini_key: str
 ) -> AssistModelOutput:
@@ -490,15 +498,38 @@ def _call_gemini_assist(
             _parse_assist_output,
             temperature=0.5,
         )
-    except Exception as json_exc:
+    except Exception as schema_exc:
         logger.warning(
-            "Gemini structured assist failed (%s); retrying plain text.",
-            json_exc,
+            "Gemini schema assist failed (%s); retrying JSON mode without schema.",
+            schema_exc,
         )
-        plain_reply = _call_gemini_text(system_prompt, user_prompt, gemini_key)
-        if not plain_reply:
-            raise json_exc
-        return AssistModelOutput(reply=plain_reply, intent="none")
+        try:
+            response, _ = _generate_gemini_content(
+                gemini_key=gemini_key,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    response_mime_type="application/json",
+                    temperature=0.5,
+                ),
+            )
+            return _parse_assist_output(_safe_gemini_text(response))
+        except Exception as json_exc:
+            logger.warning(
+                "Gemini JSON assist failed (%s); retrying plain spoken text.",
+                json_exc,
+            )
+            raw_plain = _call_gemini_text(
+                _PLAIN_ASSIST_SYSTEM_PROMPT, user_prompt, gemini_key
+            )
+            # Defensive unwrap in case the model still emits a JSON object.
+            try:
+                return _parse_assist_output(raw_plain)
+            except Exception:
+                cleaned = clean_for_speech(raw_plain)
+                if not cleaned or cleaned.startswith("{"):
+                    raise json_exc
+                return AssistModelOutput(reply=cleaned, intent="none")
 
 
 def _call_groq_code_help(
