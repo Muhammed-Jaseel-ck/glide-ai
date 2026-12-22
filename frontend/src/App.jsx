@@ -1,15 +1,13 @@
 import { ArrowUp, Mic, Moon, Settings, Square, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActionTilesGrid,
-  ImageSourcePicker,
-} from './components/ActionTilesGrid.jsx';
+import { ActionTilesGrid } from './components/ActionTilesGrid.jsx';
 import { CodeHelpSheet } from './components/CodeHelpSheet.jsx';
 import {
   ActiveDocumentBanner,
   ConfirmationBanner,
 } from './components/ConfirmationBanner.jsx';
 import { ActivityTabPanel } from './components/HistorySheet.jsx';
+import { LiveCameraModal } from './components/LiveCameraModal.jsx';
 import { ReplyStageCard } from './components/ReplyStageCard.jsx';
 import { SettingsDialog } from './components/SettingsDialog.jsx';
 import { TasksPanel } from './components/TasksPanel.jsx';
@@ -103,8 +101,15 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [codeHelpOpen, setCodeHelpOpen] = useState(false);
-  const [imagePickerMode, setImagePickerMode] = useState(null);
+  const [cameraMode, setCameraMode] = useState(null);
+  const [lastCameraCaption, setLastCameraCaption] = useState('');
   const [mainMicActive, setMainMicActive] = useState(false);
+  const [isLiveMode, setIsLiveMode] = useState(false);
+
+  const liveModeRef = useRef(false);
+  const liveResumeTimerRef = useRef(null);
+  const liveSilenceCountRef = useRef(0);
+  const startLiveListenRef = useRef(null);
 
   const docInputRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -151,8 +156,47 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (liveResumeTimerRef.current) clearTimeout(liveResumeTimerRef.current);
+      liveModeRef.current = false;
     };
   }, []);
+
+  const clearLiveResumeTimer = useCallback(() => {
+    if (liveResumeTimerRef.current !== null) {
+      clearTimeout(liveResumeTimerRef.current);
+      liveResumeTimerRef.current = null;
+    }
+  }, []);
+
+  const stopLiveMode = useCallback(
+    ({ silent = false } = {}) => {
+      liveModeRef.current = false;
+      liveSilenceCountRef.current = 0;
+      clearLiveResumeTimer();
+      setIsLiveMode(false);
+      setMainMicActive(false);
+      speech.cancelListening();
+      if (!silent) {
+        speech.stopSpeaking();
+      }
+      setStatusLabel('Ready');
+    },
+    [clearLiveResumeTimer, speech]
+  );
+
+  const scheduleLiveResume = useCallback(
+    (delayMs = 300) => {
+      clearLiveResumeTimer();
+      if (!liveModeRef.current) return;
+      liveResumeTimerRef.current = setTimeout(() => {
+        liveResumeTimerRef.current = null;
+        if (liveModeRef.current) {
+          startLiveListenRef.current?.();
+        }
+      }, delayMs);
+    },
+    [clearLiveResumeTimer]
+  );
 
   const showToast = useCallback((message, isError = false) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -236,23 +280,29 @@ export default function App() {
   }, [loadInitialState]);
 
   const handleUniversalStop = useCallback(() => {
+    clearLiveResumeTimer();
     speech.stopSpeaking();
-    if (speech.isListening) {
+    if (liveModeRef.current) {
+      liveModeRef.current = false;
+      liveSilenceCountRef.current = 0;
+      setIsLiveMode(false);
+    }
+    if (speech.isListening || mainMicActive) {
       speech.cancelListening();
       setMainMicActive(false);
       setStatusLabel('Ready');
     }
-  }, [speech]);
+  }, [clearLiveResumeTimer, mainMicActive, speech]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !settingsOpen && !codeHelpOpen && !imagePickerMode) {
+      if (e.key === 'Escape' && !settingsOpen && !codeHelpOpen && !cameraMode) {
         handleUniversalStop();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, codeHelpOpen, imagePickerMode, handleUniversalStop]);
+  }, [settingsOpen, codeHelpOpen, cameraMode, handleUniversalStop]);
 
   const sendAssistQuery = useCallback(
     async (rawText, kind = 'text') => {
@@ -284,7 +334,11 @@ export default function App() {
           meta: result.provider,
         });
         if (result.tasksChanged) await fetchTasks();
-        await speech.speak(result.reply);
+        await speech.speak(result.reply, { force: liveModeRef.current });
+        if (liveModeRef.current) {
+          liveSilenceCountRef.current = 0;
+          scheduleLiveResume(280);
+        }
       } catch (err) {
         if (err instanceof GlideApiException && err.isNetwork) {
           setBackendConnected(false);
@@ -293,10 +347,13 @@ export default function App() {
           err?.message ||
           `Could not reach the Glide backend at ${apiClient.baseUrl}. Make sure the server is running.`;
         setReplyState(msg, { prompt: query, kind: 'error' });
-        await speech.speak(msg);
+        await speech.speak(msg, { force: liveModeRef.current });
+        if (liveModeRef.current) {
+          stopLiveMode({ silent: true });
+        }
       }
     },
-    [apiClient, fetchTasks, recordHistory, setReplyState, speech]
+    [apiClient, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
   );
 
   async function handleCreateTask(title) {
@@ -500,65 +557,84 @@ export default function App() {
   }
 
   function handleOpenVision(mode) {
-    speech.stopSpeaking();
+    stopLiveMode();
     pendingVisionModeRef.current = mode;
-    setImagePickerMode(mode);
+    setLastCameraCaption('');
+    setCameraMode(mode);
   }
 
-  function handlePickImageSource(source) {
-    setImagePickerMode(null);
+  function handleCameraModeChange(nextMode) {
+    pendingVisionModeRef.current = nextMode;
+    setCameraMode(nextMode);
+  }
+
+  function handlePickGalleryFromCamera() {
+    setCameraMode(null);
     const input = imageInputRef.current;
     if (!input) return;
-    if (source === 'camera') input.setAttribute('capture', 'environment');
-    else input.removeAttribute('capture');
+    input.removeAttribute('capture');
     input.click();
   }
+
+  const analyzeVisionFile = useCallback(
+    async (file, { mode, keepCameraOpen = false } = {}) => {
+      if (!file || file.size === 0) {
+        const msg = 'The selected image was empty.';
+        setReplyState(msg, { kind: 'error' });
+        await speech.speak(msg);
+        return;
+      }
+
+      const activeMode = mode || pendingVisionModeRef.current;
+      const promptLabel =
+        activeMode === 'scene'
+          ? `Scene (${file.name || 'photo'})`
+          : `Read text (${file.name || 'photo'})`;
+
+      if (!keepCameraOpen) {
+        setCameraMode(null);
+        setActiveTab('assist');
+      }
+      setIsLoading(true);
+      setStatusLabel(activeMode === 'scene' ? 'Describing' : 'Reading');
+      setLatestPrompt(promptLabel);
+
+      try {
+        const reply = await apiClient.analyzeVision({ mode: activeMode, file });
+        setBackendConnected(true);
+        setLatestReply(reply);
+        setLastCameraCaption(reply);
+        setLastProvider('gemini');
+        setStatusLabel('Ready');
+        setIsLoading(false);
+        recordHistory({
+          kind: activeMode === 'scene' ? 'scene' : 'ocr',
+          prompt: promptLabel,
+          reply,
+        });
+        await speech.speak(reply, { force: keepCameraOpen });
+      } catch (err) {
+        if (err instanceof GlideApiException && err.isNetwork) {
+          setBackendConnected(false);
+        }
+        const msg =
+          err?.message || 'Unable to analyze the selected image right now.';
+        setLastCameraCaption(msg);
+        setReplyState(msg, { prompt: promptLabel, kind: 'error' });
+        await speech.speak(msg, { force: keepCameraOpen });
+      }
+    },
+    [apiClient, recordHistory, setReplyState, speech]
+  );
 
   async function handleImageSelected(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-
-    if (file.size === 0) {
-      const msg = 'The selected image was empty.';
-      setReplyState(msg, { kind: 'error' });
-      await speech.speak(msg);
-      return;
-    }
-
-    const mode = pendingVisionModeRef.current;
-    const promptLabel =
-      mode === 'scene'
-        ? `Scene (${file.name || 'photo'})`
-        : `Read text (${file.name || 'photo'})`;
-
-    setActiveTab('assist');
-    setIsLoading(true);
-    setStatusLabel(mode === 'scene' ? 'Describing' : 'Reading');
-    setLatestPrompt(promptLabel);
-
-    try {
-      const reply = await apiClient.analyzeVision({ mode, file });
-      setBackendConnected(true);
-      setLatestReply(reply);
-      setLastProvider('gemini');
-      setStatusLabel('Ready');
-      setIsLoading(false);
-      recordHistory({
-        kind: mode === 'scene' ? 'scene' : 'ocr',
-        prompt: promptLabel,
-        reply,
-      });
-      await speech.speak(reply);
-    } catch (err) {
-      if (err instanceof GlideApiException && err.isNetwork) {
-        setBackendConnected(false);
-      }
-      const msg =
-        err?.message || 'Unable to analyze the selected image right now.';
-      setReplyState(msg, { prompt: promptLabel, kind: 'error' });
-      await speech.speak(msg);
-    }
+    await analyzeVisionFile(file, {
+      mode: pendingVisionModeRef.current,
+      keepCameraOpen: false,
+    });
   }
 
   async function handleCopyText(text, label = 'Copied.') {
@@ -572,14 +648,100 @@ export default function App() {
     }
   }
 
+  const startLiveListen = useCallback(() => {
+    if (!liveModeRef.current) return;
+    clearLiveResumeTimer();
+    setStatusLabel('Listening');
+    setMainMicActive(true);
+
+    const started = speech.startListening({
+      pauseMs: 1800,
+      maxListenMs: 30000,
+      onFinal: (transcript) => {
+        setMainMicActive(false);
+        liveSilenceCountRef.current = 0;
+        sendAssistQuery(transcript, 'voice');
+      },
+      onEnd: ({ submitted, errorCode } = {}) => {
+        setMainMicActive(false);
+        if (!liveModeRef.current) {
+          setStatusLabel((prev) => (prev === 'Listening' ? 'Ready' : prev));
+          return;
+        }
+        if (submitted) return;
+
+        // Fatal mic/permission errors stop Live mode cleanly.
+        if (
+          errorCode === 'not-allowed' ||
+          errorCode === 'service-not-allowed' ||
+          errorCode === 'audio-capture'
+        ) {
+          const msg = 'Microphone access is unavailable. Live Voice stopped.';
+          stopLiveMode({ silent: true });
+          setReplyState(msg, { kind: 'error' });
+          speech.speak(msg, { force: true });
+          return;
+        }
+
+        // Gentle retry on silence, capped at 3 attempts so battery/mic don't hang forever.
+        liveSilenceCountRef.current += 1;
+        if (liveSilenceCountRef.current <= 3) {
+          setStatusLabel('Listening');
+          scheduleLiveResume(400);
+        } else {
+          stopLiveMode({ silent: true });
+          showToast('Live Voice paused after silence.');
+        }
+      },
+    });
+
+    if (!started) {
+      stopLiveMode({ silent: true });
+      const msg =
+        'Microphone speech recognition is unavailable or permission was denied. You can type your request below.';
+      setReplyState(msg, { kind: 'error' });
+      speech.speak(msg, { force: true });
+    }
+  }, [clearLiveResumeTimer, scheduleLiveResume, sendAssistQuery, setReplyState, showToast, speech, stopLiveMode]);
+
+  startLiveListenRef.current = startLiveListen;
+
+  function handleToggleLiveVoice() {
+    if (liveModeRef.current) {
+      stopLiveMode();
+      showToast('Live Voice ended.');
+      return;
+    }
+    speech.stopSpeaking();
+    setActiveTab('assist');
+    liveModeRef.current = true;
+    liveSilenceCountRef.current = 0;
+    setIsLiveMode(true);
+    showToast('Live Voice started.');
+    startLiveListen();
+  }
+
   async function handleTapToTalk() {
     speech.stopSpeaking();
-    if (isLoading) return;
+    clearLiveResumeTimer();
+
+    if (liveModeRef.current && speech.isSpeaking) {
+      // Barge-in during Live mode: immediately listen again.
+      startLiveListen();
+      return;
+    }
+
+    if (isLoading && !liveModeRef.current) return;
 
     if (mainMicActive && speech.isListening) {
       setMainMicActive(false);
       setStatusLabel('Ready');
       speech.stopListening();
+      return;
+    }
+
+    if (liveModeRef.current) {
+      startLiveListen();
       return;
     }
 
@@ -615,7 +777,7 @@ export default function App() {
     e.preventDefault();
     const cleaned = typedPrompt.trim();
     if (!cleaned || isLoading) return;
-    speech.stopSpeaking();
+    stopLiveMode();
     setTypedPrompt('');
     await sendAssistQuery(cleaned, 'text');
   }
@@ -650,7 +812,7 @@ export default function App() {
   }
 
   const isListeningMain = mainMicActive && speech.isListening;
-  const isAudioActive = speech.isSpeaking || speech.isListening;
+  const isAudioActive = speech.isSpeaking || speech.isListening || isLiveMode;
   const activeTaskCount = tasks.filter((t) => !t.completed).length;
 
   let voiceState = 'ready';
@@ -753,7 +915,7 @@ export default function App() {
             title={statusTooltip}
             aria-label={statusTooltip}
             onClick={() => {
-              speech.stopSpeaking();
+              stopLiveMode();
               setSettingsOpen(true);
             }}
           >
@@ -783,7 +945,7 @@ export default function App() {
             title="Settings"
             aria-label="Settings"
             onClick={() => {
-              speech.stopSpeaking();
+              stopLiveMode();
               setSettingsOpen(true);
             }}
           >
@@ -815,13 +977,15 @@ export default function App() {
               recognizedWords={speech.recognizedWords}
               lastProvider={lastProvider}
               isLoading={isLoading}
+              isLiveMode={isLiveMode}
               backendConnected={backendConnected}
               onOrbClick={handleTapToTalk}
+              onToggleLive={handleToggleLiveVoice}
               onReplay={() => speech.speak(latestReply, { force: true })}
               onCopy={() => handleCopyText(latestReply)}
               onRetryConnection={loadInitialState}
               onOpenSettings={() => {
-                speech.stopSpeaking();
+                stopLiveMode();
                 setSettingsOpen(true);
               }}
             />
@@ -837,13 +1001,13 @@ export default function App() {
               isBusy={isLoading}
               activeDocument={activeDocument}
               onReadDoc={() => {
-                speech.stopSpeaking();
+                stopLiveMode();
                 docInputRef.current?.click();
               }}
               onScene={() => handleOpenVision('scene')}
               onReadText={() => handleOpenVision('ocr')}
               onCodeHelp={() => {
-                speech.stopSpeaking();
+                stopLiveMode();
                 setCodeHelpOpen(true);
               }}
             />
@@ -943,10 +1107,17 @@ export default function App() {
         </div>
       </footer>
 
-      <ImageSourcePicker
-        mode={imagePickerMode}
-        onPick={handlePickImageSource}
-        onClose={() => setImagePickerMode(null)}
+      <LiveCameraModal
+        open={Boolean(cameraMode)}
+        mode={cameraMode || 'scene'}
+        isBusy={isLoading}
+        isSpeaking={speech.isSpeaking}
+        lastCaption={lastCameraCaption}
+        onModeChange={handleCameraModeChange}
+        onCapture={analyzeVisionFile}
+        onPickGallery={handlePickGalleryFromCamera}
+        onClose={() => setCameraMode(null)}
+        onSpeak={(text) => speech.speak(text, { force: true })}
       />
 
       <CodeHelpSheet

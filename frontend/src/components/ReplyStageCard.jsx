@@ -1,5 +1,6 @@
 import {
   Copy,
+  Radio,
   RefreshCw,
   SlidersHorizontal,
   Volume2,
@@ -15,8 +16,10 @@ export function ReplyStageCard({
   recognizedWords,
   lastProvider,
   isLoading,
+  isLiveMode,
   backendConnected,
   onOrbClick,
+  onToggleLive,
   onReplay,
   onCopy,
   onRetryConnection,
@@ -34,13 +37,13 @@ export function ReplyStageCard({
     >
       <VoiceOrb
         voiceState={voiceState}
-        disabled={isLoading}
+        disabled={isLoading && !isLiveMode}
         onClick={onOrbClick}
       />
 
       <div className={`hero-status-line state-${voiceState}`}>
         <span className="hero-status-dot" aria-hidden="true" />
-        <span>{statusLabel}</span>
+        <span>{isLiveMode && voiceState === 'ready' ? 'Live' : statusLabel}</span>
         {isLoading && <span className="spinner" aria-hidden="true" />}
         {providerBadge && (
           <span className="hero-provider-tag" aria-hidden="true">
@@ -53,7 +56,9 @@ export function ReplyStageCard({
         <div className="hero-transcript" aria-live="polite">
           {recognizedWords
             ? `"${recognizedWords}"`
-            : 'Listening… speak naturally.'}
+            : isLiveMode
+              ? 'Live listening… speak naturally.'
+              : 'Listening… speak naturally.'}
         </div>
       )}
 
@@ -70,6 +75,25 @@ export function ReplyStageCard({
       </p>
 
       <div className="hero-utils">
+        <button
+          type="button"
+          className={`text-action-btn live-voice-btn${isLiveMode ? ' active' : ''}`}
+          aria-pressed={isLiveMode}
+          aria-label={
+            isLiveMode
+              ? 'End Live Voice conversation'
+              : 'Start Live Voice hands-free conversation'
+          }
+          onClick={onToggleLive}
+        >
+          {isLiveMode ? (
+            <span className="live-pulse-dot" aria-hidden="true" />
+          ) : (
+            <Radio size={14} aria-hidden="true" />
+          )}
+          {isLiveMode ? 'Live · End' : 'Live Voice'}
+        </button>
+
         <button
           type="button"
           className="text-action-btn"
