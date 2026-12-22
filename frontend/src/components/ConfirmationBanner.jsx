@@ -9,15 +9,15 @@ export function ActiveDocumentBanner({
 }) {
   return (
     <section
-      className="doc-banner"
+      className="doc-chip-bar"
       aria-label={`Active document: ${document.name}`}
     >
-      <div className="doc-banner-icon" aria-hidden="true">
-        <FileText size={19} />
-      </div>
-      <div className="doc-banner-body">
-        <div className="doc-banner-name">{document.name}</div>
-        <div className="doc-banner-meta">{formatDocumentMeta(document)}</div>
+      <span className="doc-chip-icon" aria-hidden="true">
+        <FileText size={17} />
+      </span>
+      <div className="doc-chip-info">
+        <div className="doc-chip-name">{document.name}</div>
+        <div className="doc-chip-meta">{formatDocumentMeta(document)}</div>
       </div>
       {onAskAboutDoc && (
         <button
@@ -27,9 +27,8 @@ export function ActiveDocumentBanner({
           onClick={onAskAboutDoc}
           title="Open in Code Help"
           aria-label={`Debug or ask about ${document.name}`}
-          style={{ color: 'var(--violet)' }}
         >
-          <Code2 size={19} />
+          <Code2 size={17} />
         </button>
       )}
       <button
@@ -40,7 +39,7 @@ export function ActiveDocumentBanner({
         title="Close document"
         aria-label={`Close active document ${document.name}`}
       >
-        <X size={19} />
+        <X size={17} />
       </button>
     </section>
   );
@@ -60,11 +59,13 @@ export function ConfirmationBanner({
       aria-label={`Confirmation required: ${description}`}
     >
       <div className="confirm-header">
-        <div className="confirm-icon" aria-hidden="true">
-          <AlertTriangle size={20} />
-        </div>
+        <AlertTriangle
+          size={18}
+          style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 2 }}
+          aria-hidden="true"
+        />
         <div>
-          <div className="confirm-kicker">CONFIRMATION REQUIRED</div>
+          <div className="confirm-kicker">Confirmation Required</div>
           <div className="confirm-desc">{description}</div>
         </div>
       </div>
@@ -76,7 +77,7 @@ export function ConfirmationBanner({
           onClick={onConfirm}
           aria-label={`Confirm action: ${description}`}
         >
-          <Check size={18} aria-hidden="true" />
+          <Check size={16} aria-hidden="true" />
           Confirm
         </button>
         <button

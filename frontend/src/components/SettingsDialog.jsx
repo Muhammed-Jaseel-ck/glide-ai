@@ -1,13 +1,11 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  SlidersHorizontal,
-  Volume2,
-  Wifi,
-} from 'lucide-react';
+import { AlertCircle, CheckCircle2, Volume2, Wifi, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { GlideApiClient } from '../services/glideApiClient.js';
-import { cleanServerUrl, validateServerUrl } from '../utils/glideModels.js';
+import {
+  THEMES,
+  cleanServerUrl,
+  validateServerUrl,
+} from '../utils/glideModels.js';
 
 export function SettingsDialog({
   open,
@@ -15,6 +13,8 @@ export function SettingsDialog({
   defaultUrl,
   initialVoiceSettings,
   initialHealth,
+  theme,
+  onThemeChange,
   onSave,
   onTestVoice,
   onValidationError,
@@ -100,23 +100,57 @@ export function SettingsDialog({
       }}
     >
       <div className="modal-dialog">
-        <div className="modal-title-group">
-          <span className="modal-icon-badge accent" aria-hidden="true">
-            <SlidersHorizontal size={19} />
-          </span>
+        <div className="sheet-handle" aria-hidden="true" />
+        <div className="modal-header">
           <h2 id="settings-dialog-title" className="modal-title">
-            Backend Server URL
+            Settings
           </h2>
+          <button
+            type="button"
+            className="icon-btn compact"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
+            <X size={20} />
+          </button>
         </div>
 
-        <p className="settings-desc">
-          Configure your local or Render HTTPS backend URL, voice preferences, and
-          connection status.
-        </p>
+        <hr className="modal-divider" style={{ margin: '14px 0 16px' }} />
 
+        <h3 className="section-label">Theme</h3>
+        <div className="theme-grid" role="group" aria-label="Color theme">
+          {THEMES.map((item) => {
+            const selected = item.id === theme;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`theme-card${selected ? ' selected' : ''}`}
+                aria-pressed={selected}
+                aria-label={`${item.label} theme. ${item.description}`}
+                onClick={() => onThemeChange(item.id)}
+              >
+                <span
+                  className="theme-swatch"
+                  style={{
+                    background: `linear-gradient(135deg, ${item.swatch[0]} 50%, ${item.swatch[1]} 50%)`,
+                  }}
+                  aria-hidden="true"
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <hr className="modal-divider" />
+
+        <h3 className="section-label">Backend Server</h3>
         <input
+          id="backend-url-input"
+          name="backendUrl"
           type="url"
-          className={`glide-input${urlError ? ' error' : ''}`}
+          className={`field-input${urlError ? ' error' : ''}`}
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);
@@ -132,23 +166,19 @@ export function SettingsDialog({
           </div>
         )}
 
-        <div className="test-conn-row">
+        <div className="conn-test-row">
           <button
             type="button"
             className="btn btn-outline"
-            style={{ minHeight: 38, fontSize: 13.5, color: 'var(--accent)' }}
+            style={{ minHeight: 38, fontSize: 13 }}
             disabled={testing}
             onClick={handleTestConnection}
           >
-            {testing ? (
-              <span className="spinner" aria-hidden="true" />
-            ) : (
-              <Wifi size={16} aria-hidden="true" />
-            )}
+            {testing ? <span className="spinner" /> : <Wifi size={15} />}
             {testing ? 'Testing…' : 'Test Connection'}
           </button>
           {health?.connected && (
-            <span className="test-ok">
+            <span className="conn-ok">
               {health.latencyMs != null
                 ? `Online (${health.latencyMs} ms)`
                 : 'Online'}
@@ -168,11 +198,11 @@ export function SettingsDialog({
                   }`}
                 >
                   {health.groqConfigured ? (
-                    <CheckCircle2 size={13} aria-hidden="true" />
+                    <CheckCircle2 size={12} />
                   ) : (
-                    <AlertCircle size={13} aria-hidden="true" />
+                    <AlertCircle size={12} />
                   )}
-                  {health.groqConfigured ? 'Groq Ready' : 'Groq Key Missing'}
+                  {health.groqConfigured ? 'Groq Ready' : 'Groq Missing'}
                 </span>
               )}
               {health.geminiConfigured !== null && (
@@ -182,32 +212,31 @@ export function SettingsDialog({
                   }`}
                 >
                   {health.geminiConfigured ? (
-                    <CheckCircle2 size={13} aria-hidden="true" />
+                    <CheckCircle2 size={12} />
                   ) : (
-                    <AlertCircle size={13} aria-hidden="true" />
+                    <AlertCircle size={12} />
                   )}
-                  {health.geminiConfigured
-                    ? 'Gemini Ready'
-                    : 'Gemini Key Missing'}
+                  {health.geminiConfigured ? 'Gemini Ready' : 'Gemini Missing'}
                 </span>
               )}
             </div>
           )}
 
-        <hr className="card-divider" style={{ margin: '18px 0 14px' }} />
+        <hr className="modal-divider" />
 
-        <h3 className="section-heading">Voice &amp; Accessibility</h3>
-
-        <label className="switch-row">
+        <h3 className="section-label">Voice</h3>
+        <label htmlFor="auto-speak-toggle" className="switch-row">
           <span>
             <span className="switch-title" style={{ display: 'block' }}>
               Auto-speak replies
             </span>
-            <span className="switch-subtitle" style={{ display: 'block' }}>
-              Read responses aloud automatically after each command
+            <span className="switch-sub" style={{ display: 'block' }}>
+              Read responses aloud automatically
             </span>
           </span>
           <input
+            id="auto-speak-toggle"
+            name="autoSpeak"
             type="checkbox"
             className="switch-input"
             checked={voiceSettings.autoSpeak}
@@ -224,13 +253,14 @@ export function SettingsDialog({
           <label htmlFor="speech-rate-slider" className="switch-title">
             Speech rate
           </label>
-          <span className="rate-value">
+          <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink)' }}>
             {voiceSettings.speechRateMultiplier.toFixed(1)}×
           </span>
         </div>
 
         <input
           id="speech-rate-slider"
+          name="speechRate"
           type="range"
           className="glide-slider"
           min="0.6"
@@ -245,56 +275,46 @@ export function SettingsDialog({
           }
         />
 
-        <div>
-          <button
-            type="button"
-            className="btn-ghost"
-            style={{ paddingLeft: 0 }}
-            onClick={() => onTestVoice(voiceSettings.speechRateMultiplier)}
-          >
-            <Volume2
-              size={16}
-              style={{ verticalAlign: 'middle', marginRight: 6 }}
-              aria-hidden="true"
-            />
-            Preview Voice Speed
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn-ghost"
+          style={{ paddingLeft: 0 }}
+          onClick={() => onTestVoice(voiceSettings.speechRateMultiplier)}
+        >
+          <Volume2
+            size={15}
+            style={{ verticalAlign: 'middle', marginRight: 6 }}
+            aria-hidden="true"
+          />
+          Preview Voice
+        </button>
 
-        <div className="shortcuts-box">
-          <div className="shortcuts-title">Keyboard Shortcuts</div>
-          <ul className="shortcuts-list">
-            <li>Esc — Stop speaking &amp; cancel mic</li>
-            <li>Enter — Send command</li>
-            <li>Ctrl / Cmd + Enter — Analyze code in Copilot</li>
-          </ul>
+        <div className="shortcuts-note">
+          Esc — Stop speaking &amp; cancel mic
+          <br />
+          Enter — Send command
+          <br />
+          Ctrl / Cmd + Enter — Analyze code
         </div>
 
         <div className="modal-actions">
           <button
             type="button"
             className="btn-ghost"
-            aria-label="Reset server URL to default"
             onClick={() => {
               setUrl(defaultUrl);
               setUrlError(null);
             }}
           >
-            Reset Default
+            Reset
           </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            aria-label="Cancel server settings"
-            onClick={onClose}
-          >
+          <button type="button" className="btn-ghost" onClick={onClose}>
             Cancel
           </button>
           <button
             type="button"
-            className="btn btn-accent"
+            className="btn btn-primary"
             style={{ minHeight: 40 }}
-            aria-label="Save server settings"
             onClick={handleSave}
           >
             Save

@@ -47,7 +47,7 @@ export function TasksPanel({
   let emptyMessage = 'No tasks yet. Add one above or ask Glide by voice.';
   let EmptyIcon = Inbox;
   if (filter === 'active') {
-    emptyMessage = 'All caught up! No active tasks remaining.';
+    emptyMessage = 'All caught up.';
     EmptyIcon = CheckCircle2;
   } else if (filter === 'completed') {
     emptyMessage = 'No completed tasks yet.';
@@ -55,13 +55,13 @@ export function TasksPanel({
   }
 
   return (
-    <section className="panel-card" aria-label="Tasks">
-      <div className="panel-header">
-        <h2 className="panel-title">Tasks</h2>
-        <span className="count-badge">
-          {total === 0 ? '0' : `${completedCount}/${total}`}
+    <section aria-label="Tasks">
+      <div className="page-header">
+        <h2 className="page-title">Tasks</h2>
+        <span className="count-pill">
+          {total === 0 ? '0' : `${completedCount} / ${total}`}
         </span>
-        <span className="panel-header-spacer" />
+        <span className="spacer" />
 
         {completedCount > 0 && (
           <button
@@ -84,48 +84,50 @@ export function TasksPanel({
           aria-label="Refresh tasks"
         >
           {isRefreshing ? (
-            <span className="spinner" style={{ color: 'var(--accent)' }} />
+            <span className="spinner" />
           ) : (
-            <RefreshCw size={18} />
+            <RefreshCw size={17} />
           )}
         </button>
       </div>
 
       {total > 0 && (
         <div
-          className="progress-track"
+          className="progress-line"
           role="progressbar"
           aria-valuenow={progress}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-label="Task completion progress"
         >
-          <div className="progress-fill" style={{ width: `${progress}%` }} />
+          <div className="progress-line-fill" style={{ width: `${progress}%` }} />
         </div>
       )}
 
-      <form className="quick-add-form" onSubmit={handleSubmit}>
+      <form className="quick-add-row" onSubmit={handleSubmit}>
         <input
+          id="quick-add-task-input"
+          name="taskTitle"
           type="text"
-          className="glide-input"
+          className="field-input"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Add a task directly…"
+          placeholder="Add a task…"
           aria-label="Quick add a task"
         />
         <button
           type="submit"
-          className="quick-add-btn"
+          className="add-btn"
           disabled={isCreatingTask || !title.trim()}
           aria-label="Add task"
           title="Add task"
         >
-          {isCreatingTask ? <span className="spinner" /> : <Plus size={22} />}
+          {isCreatingTask ? <span className="spinner" /> : <Plus size={20} />}
         </button>
       </form>
 
       {total > 0 && (
-        <div className="filter-row" role="group" aria-label="Filter tasks">
+        <div className="filter-bar" role="group" aria-label="Filter tasks">
           {[
             { id: 'all', label: `All (${total})` },
             { id: 'active', label: `Active (${activeCount})` },
@@ -134,9 +136,8 @@ export function TasksPanel({
             <button
               key={pill.id}
               type="button"
-              className={`filter-pill${filter === pill.id ? ' selected' : ''}`}
+              className={`filter-tab${filter === pill.id ? ' selected' : ''}`}
               aria-pressed={filter === pill.id}
-              aria-label={`Filter tasks: ${pill.label}`}
               onClick={() => onFilterChanged(pill.id)}
             >
               {pill.label}
@@ -147,11 +148,11 @@ export function TasksPanel({
 
       {visible.length === 0 ? (
         <div className="empty-state">
-          <EmptyIcon size={24} aria-hidden="true" />
+          <EmptyIcon size={24} strokeWidth={1.6} aria-hidden="true" />
           <span>{emptyMessage}</span>
         </div>
       ) : (
-        <div className="tasks-list" role="list">
+        <div className="clean-list" role="list">
           {visible.map((task) => {
             const busy = busyTaskIds.has(task.id);
             return (
@@ -167,35 +168,31 @@ export function TasksPanel({
                   onClick={() => onToggleTask(task)}
                 >
                   {busy ? (
-                    <span
-                      className="spinner"
-                      style={{ color: 'var(--accent)', flexShrink: 0 }}
-                    />
+                    <span className="spinner" style={{ flexShrink: 0 }} />
                   ) : task.completed ? (
                     <CheckCircle2
-                      size={20}
+                      size={21}
                       style={{ color: 'var(--success)', flexShrink: 0 }}
                       aria-hidden="true"
                     />
                   ) : (
                     <Circle
-                      size={20}
-                      style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                      size={21}
+                      style={{ color: 'var(--ink-muted)', flexShrink: 0 }}
                       aria-hidden="true"
                     />
                   )}
-                  <span className="task-title">{task.title}</span>
+                  <span style={{ wordBreak: 'break-word' }}>{task.title}</span>
                 </button>
                 <button
                   type="button"
                   className="icon-btn compact"
-                  style={{ marginRight: 6, color: 'var(--text-muted)' }}
                   disabled={isBusy || busy}
                   title="Delete task"
                   aria-label={`Delete task ${task.title}`}
                   onClick={() => onRequestDeleteTask(task)}
                 >
-                  <Trash2 size={18} />
+                  <Trash2 size={17} />
                 </button>
               </div>
             );

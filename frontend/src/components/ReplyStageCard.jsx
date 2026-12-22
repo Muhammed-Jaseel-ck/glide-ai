@@ -1,13 +1,11 @@
 import {
   Copy,
-  CornerDownRight,
-  History,
   RefreshCw,
   SlidersHorizontal,
   Volume2,
 } from 'lucide-react';
-import { friendlyProvider } from '../utils/glideModels.js';
-import { VoiceWaveformBars } from './VoiceOrb.jsx';
+import { INITIAL_REPLY, friendlyProvider } from '../utils/glideModels.js';
+import { VoiceOrb } from './VoiceOrb.jsx';
 
 export function ReplyStageCard({
   voiceState,
@@ -18,107 +16,88 @@ export function ReplyStageCard({
   lastProvider,
   isLoading,
   backendConnected,
-  historyCount,
+  onOrbClick,
   onReplay,
   onCopy,
-  onOpenHistory,
   onRetryConnection,
   onOpenSettings,
 }) {
-  const isActive =
-    voiceState === 'listening' ||
-    voiceState === 'speaking' ||
-    voiceState === 'thinking';
-
   const providerBadge = friendlyProvider(lastProvider);
+  const isWelcome = latestReply === INITIAL_REPLY && !latestPrompt;
+  const isLong = latestReply.length > 180;
 
   return (
     <section
-      className={`reply-card state-${voiceState}${isActive ? ' active' : ''}`}
+      className="hero-center"
       aria-live="polite"
       aria-label="Glide latest spoken reply"
     >
-      <div className="reply-header">
-        <span className="stage-status-chip">
-          <VoiceWaveformBars voiceState={voiceState} height={13} />
-          <span>{statusLabel}</span>
-          {isLoading && <span className="spinner" aria-hidden="true" />}
-        </span>
+      <VoiceOrb
+        voiceState={voiceState}
+        disabled={isLoading}
+        onClick={onOrbClick}
+      />
 
+      <div className={`hero-status-line state-${voiceState}`}>
+        <span className="hero-status-dot" aria-hidden="true" />
+        <span>{statusLabel}</span>
+        {isLoading && <span className="spinner" aria-hidden="true" />}
         {providerBadge && (
-          <span className="meta-chip" aria-hidden="true">
+          <span className="hero-provider-tag" aria-hidden="true">
             {providerBadge}
           </span>
         )}
-
-        <span className="esc-chip" aria-hidden="true">
-          Esc to stop
-        </span>
       </div>
 
       {voiceState === 'listening' && (
-        <div
-          className={`transcript-box${recognizedWords ? ' spoken' : ''}`}
-          aria-live="polite"
-        >
+        <div className="hero-transcript" aria-live="polite">
           {recognizedWords
             ? `"${recognizedWords}"`
-            : 'Listening for your voice… speak naturally.'}
+            : 'Listening… speak naturally.'}
         </div>
       )}
 
       {latestPrompt && latestPrompt.trim() && voiceState !== 'listening' && (
-        <div className="prompt-line">
-          <CornerDownRight size={16} aria-hidden="true" />
-          <span className="prompt-line-text">{latestPrompt}</span>
-        </div>
+        <div className="hero-prompt">{latestPrompt}</div>
       )}
 
-      <div className="reply-body">{latestReply}</div>
+      <p
+        className={`hero-reply${isWelcome ? ' is-welcome' : ''}${
+          !isWelcome && isLong ? ' is-long' : ''
+        }`}
+      >
+        {latestReply}
+      </p>
 
-      <hr className="card-divider" />
-
-      <div className="utility-row">
+      <div className="hero-utils">
         <button
           type="button"
-          className="utility-btn"
+          className="text-action-btn"
           onClick={onReplay}
           aria-label="Replay latest reply aloud"
         >
-          <Volume2 size={15} aria-hidden="true" />
+          <Volume2 size={14} aria-hidden="true" />
           Replay
         </button>
 
         <button
           type="button"
-          className="utility-btn"
+          className="text-action-btn"
           onClick={onCopy}
           aria-label="Copy latest reply to clipboard"
         >
-          <Copy size={15} aria-hidden="true" />
+          <Copy size={14} aria-hidden="true" />
           Copy
         </button>
-
-        {onOpenHistory && (
-          <button
-            type="button"
-            className="utility-btn"
-            onClick={onOpenHistory}
-            aria-label="Open recent conversation history"
-          >
-            <History size={15} aria-hidden="true" />
-            {historyCount > 0 ? `History (${historyCount})` : 'History'}
-          </button>
-        )}
 
         {!backendConnected && onRetryConnection && (
           <button
             type="button"
-            className="utility-btn warning"
+            className="text-action-btn warn"
             onClick={onRetryConnection}
             aria-label="Retry connection to the Glide backend"
           >
-            <RefreshCw size={15} aria-hidden="true" />
+            <RefreshCw size={14} aria-hidden="true" />
             Retry
           </button>
         )}
@@ -126,11 +105,11 @@ export function ReplyStageCard({
         {!backendConnected && onOpenSettings && (
           <button
             type="button"
-            className="utility-btn accent"
+            className="text-action-btn"
             onClick={onOpenSettings}
             aria-label="Open backend server URL settings"
           >
-            <SlidersHorizontal size={15} aria-hidden="true" />
+            <SlidersHorizontal size={14} aria-hidden="true" />
             Server URL
           </button>
         )}

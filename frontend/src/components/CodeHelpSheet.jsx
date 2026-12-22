@@ -1,7 +1,6 @@
 import {
   Check,
   ClipboardPaste,
-  Code2,
   Copy,
   Eraser,
   FileText,
@@ -65,11 +64,8 @@ export function CodeHelpSheet({
     const handleKey = (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (isSpeaking || isDictating) {
-          stopModalAudioAndMic();
-        } else {
-          onClose();
-        }
+        if (isSpeaking || isDictating) stopModalAudioAndMic();
+        else onClose();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         if (!isAnalyzing) analyzeRef.current?.();
@@ -128,16 +124,12 @@ export function CodeHelpSheet({
     }
 
     const started = startListening({
-      onResult: (transcript) => {
-        setQuestion(transcript);
-      },
+      onResult: (transcript) => setQuestion(transcript),
       onFinal: (transcript) => {
         setQuestion(transcript);
         setIsDictating(false);
       },
-      onEnd: () => {
-        setIsDictating(false);
-      },
+      onEnd: () => setIsDictating(false),
       onError: () => {
         setIsDictating(false);
         setSpokenSummary(
@@ -228,22 +220,17 @@ export function CodeHelpSheet({
       <div className="modal-sheet">
         <div className="sheet-handle" aria-hidden="true" />
         <div className="modal-header">
-          <div className="modal-title-group">
-            <span className="modal-icon-badge violet" aria-hidden="true">
-              <Code2 size={20} />
-            </span>
-            <div>
-              <h2 id="code-help-title" className="modal-title">
-                Coding Copilot
-              </h2>
-              <p className="modal-subtitle">Screen-reader-friendly debugging</p>
-            </div>
+          <div>
+            <h2 id="code-help-title" className="modal-title">
+              Code Help
+            </h2>
+            <p className="modal-subtitle">Screen-reader-friendly debugging</p>
           </div>
           <button
             type="button"
             className="icon-btn compact"
             title="Close"
-            aria-label="Close Coding Copilot"
+            aria-label="Close Code Help"
             onClick={() => {
               stopModalAudioAndMic();
               onClose();
@@ -255,24 +242,22 @@ export function CodeHelpSheet({
 
         {activeDocName && (
           <div className="active-file-note">
-            <FileText size={16} aria-hidden="true" />
-            <span>
-              Active file: {activeDocName} (used when code box is empty)
-            </span>
+            <FileText size={15} aria-hidden="true" />
+            <span>Active file: {activeDocName}</span>
           </div>
         )}
 
         <div className="code-toolbar">
-          <span className="code-toolbar-label">
+          <span className="code-label">
             {loadedFileName
               ? `${loadedFileName} · ${codeLines} lines`
               : codeLines > 0
-                ? `Snippet · ${codeLines} lines`
-                : 'Code Input'}
+                ? `${codeLines} lines`
+                : 'Code snippet'}
           </span>
-          <div className="code-toolbar-btns">
+          <div className="code-btns">
             <button type="button" className="mini-btn" onClick={handlePaste}>
-              <ClipboardPaste size={14} aria-hidden="true" />
+              <ClipboardPaste size={13} aria-hidden="true" />
               Paste
             </button>
             <button
@@ -280,8 +265,8 @@ export function CodeHelpSheet({
               className="mini-btn"
               onClick={() => fileInputRef.current?.click()}
             >
-              <FolderOpen size={14} aria-hidden="true" />
-              Load File
+              <FolderOpen size={13} aria-hidden="true" />
+              File
             </button>
             <input
               ref={fileInputRef}
@@ -291,7 +276,7 @@ export function CodeHelpSheet({
             />
             {(code || question) && (
               <button type="button" className="mini-btn" onClick={handleClear}>
-                <Eraser size={14} aria-hidden="true" />
+                <Eraser size={13} aria-hidden="true" />
                 Clear
               </button>
             )}
@@ -299,18 +284,22 @@ export function CodeHelpSheet({
         </div>
 
         <textarea
+          id="code-snippet-input"
+          name="codeSnippet"
           className="code-textarea"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="Paste code here, load a file, or leave blank to analyze the active document…"
+          placeholder="Paste code, load a file, or leave empty to use the active document…"
           aria-label="Code snippet input"
           spellCheck="false"
         />
 
         <div className="code-question-row">
           <input
+            id="code-question-input"
+            name="codeQuestion"
             type="text"
-            className="glide-input"
+            className="field-input"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => {
@@ -324,7 +313,7 @@ export function CodeHelpSheet({
           />
           <button
             type="button"
-            className={`mic-icon-btn${isDictating ? ' active' : ''}`}
+            className={`mic-sq-btn${isDictating ? ' active' : ''}`}
             disabled={isAnalyzing}
             onClick={handleToggleDictation}
             aria-label={
@@ -332,57 +321,44 @@ export function CodeHelpSheet({
                 ? 'Stop dictating question'
                 : 'Dictate debugging question'
             }
-            title={isDictating ? 'Stop dictating' : 'Dictate question'}
           >
-            {isDictating ? <MicOff size={21} /> : <Mic size={21} />}
+            {isDictating ? <MicOff size={19} /> : <Mic size={19} />}
           </button>
         </div>
 
         <button
           type="button"
-          className="btn btn-accent"
-          style={{ marginTop: 14, minHeight: 52, width: '100%', fontSize: 16 }}
+          className="btn btn-primary"
+          style={{ marginTop: 14, width: '100%', minHeight: 48 }}
           disabled={isAnalyzing}
           onClick={handleAnalyze}
         >
           {isAnalyzing ? (
             <>
-              <span className="spinner lg" aria-hidden="true" />
+              <span className="spinner" aria-hidden="true" />
               Analyzing…
             </>
           ) : (
             <>
-              <Wand2 size={20} aria-hidden="true" />
+              <Wand2 size={17} aria-hidden="true" />
               Analyze Code
             </>
           )}
         </button>
 
         {spokenSummary && (
-          <div style={{ marginTop: 16 }}>
-            <div className="panel-header" style={{ marginBottom: 6 }}>
-              <span
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                Diagnosis
+          <div style={{ marginTop: 18 }}>
+            <div className="modal-header" style={{ marginBottom: 8 }}>
+              <span className="code-label">
+                Diagnosis{providerName ? ` · ${providerName}` : ''}
               </span>
-              {providerName && (
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  · {providerName}
-                </span>
-              )}
-              <span className="panel-header-spacer" />
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => onSpeak(spokenSummary)}
               >
                 <Volume2
-                  size={15}
+                  size={14}
                   style={{ verticalAlign: 'middle', marginRight: 5 }}
                   aria-hidden="true"
                 />
@@ -390,74 +366,50 @@ export function CodeHelpSheet({
               </button>
             </div>
 
-            <div
-              className="diagnosis-card"
-              aria-live="polite"
-              aria-label="Coding Copilot spoken summary"
-            >
+            <div className="diagnosis-box" aria-live="polite">
               {structured ? (
                 <>
                   {structured.scope && (
                     <div className="diagnosis-row">
-                      <div
-                        className="diagnosis-label"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        SCOPE
-                      </div>
-                      <div className="diagnosis-text">{structured.scope}</div>
+                      <div className="diagnosis-key">Scope</div>
+                      <div className="diagnosis-val">{structured.scope}</div>
                     </div>
                   )}
                   {structured.functionName && (
                     <div className="diagnosis-row">
-                      <div
-                        className="diagnosis-label"
-                        style={{ color: 'var(--violet)' }}
-                      >
-                        FUNCTION
-                      </div>
-                      <div className="diagnosis-text">
+                      <div className="diagnosis-key">Function</div>
+                      <div className="diagnosis-val">
                         {structured.functionName}
                       </div>
                     </div>
                   )}
                   {structured.issue && (
                     <div className="diagnosis-row">
-                      <div
-                        className="diagnosis-label"
-                        style={{ color: 'var(--warning)' }}
-                      >
-                        ISSUE
-                      </div>
-                      <div className="diagnosis-text">{structured.issue}</div>
+                      <div className="diagnosis-key">Issue</div>
+                      <div className="diagnosis-val">{structured.issue}</div>
                     </div>
                   )}
                   {structured.fix && (
                     <div className="diagnosis-row">
-                      <div
-                        className="diagnosis-label"
-                        style={{ color: 'var(--success)' }}
-                      >
-                        FIX
-                      </div>
-                      <div className="diagnosis-text">{structured.fix}</div>
+                      <div className="diagnosis-key">Fix</div>
+                      <div className="diagnosis-val">{structured.fix}</div>
                     </div>
                   )}
                 </>
               ) : (
-                <div className="diagnosis-text">{spokenSummary}</div>
+                <div className="diagnosis-val">{spokenSummary}</div>
               )}
             </div>
           </div>
         )}
 
         {codeFix && (
-          <div style={{ marginTop: 16 }}>
+          <div style={{ marginTop: 18 }}>
             <div className="code-toolbar" style={{ marginTop: 0 }}>
-              <span className="code-toolbar-label">
-                Suggested Code Fix ({fixLines} {fixLines === 1 ? 'line' : 'lines'})
+              <span className="code-label">
+                Suggested Fix ({fixLines} {fixLines === 1 ? 'line' : 'lines'})
               </span>
-              <div className="code-toolbar-btns">
+              <div className="code-btns">
                 <button
                   type="button"
                   className="btn-ghost"
@@ -471,14 +423,10 @@ export function CodeHelpSheet({
                 <button
                   type="button"
                   className="btn btn-success"
-                  style={{ minHeight: 36, fontSize: 13.5, padding: '0 12px' }}
+                  style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
                   onClick={handleCopyFix}
                 >
-                  {copied ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )}
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
                   {copied ? 'Copied' : 'Copy Fix'}
                 </button>
               </div>

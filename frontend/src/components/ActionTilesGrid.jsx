@@ -21,28 +21,28 @@ export function ActionTilesGrid({
     {
       key: 'doc',
       label: 'Read Doc',
-      subtitle: activeDocument ? activeDocument.name : 'PDF, DOCX & code',
+      subtitle: activeDocument ? activeDocument.name : 'PDF & DOCX',
       badge: activeDocument ? 'Loaded' : null,
       ariaLabel: 'Read Doc. Pick a PDF, Word, text, or code document for Glide to summarize',
-      accent: 'var(--accent)',
+      color: 'var(--info)',
       Icon: FileUp,
       onClick: onReadDoc,
     },
     {
       key: 'scene',
       label: 'Scene',
-      subtitle: 'Camera or photo',
+      subtitle: 'Describe photo',
       ariaLabel: 'Scene. Capture or choose a photo for a blind-friendly scene description',
-      accent: 'var(--success)',
+      color: 'var(--success)',
       Icon: Camera,
       onClick: onScene,
     },
     {
       key: 'ocr',
       label: 'Read Text',
-      subtitle: 'Cloud OCR',
+      subtitle: 'Scan & read',
       ariaLabel: 'Read Text. Capture or choose a photo to read visible text aloud',
-      accent: 'var(--warning)',
+      color: 'var(--warning)',
       Icon: ScanText,
       onClick: onReadText,
     },
@@ -51,7 +51,7 @@ export function ActionTilesGrid({
       label: 'Code Help',
       subtitle: 'Debug copilot',
       ariaLabel: 'Code Help. Open Coding Copilot to debug pasted code or the loaded document',
-      accent: 'var(--violet)',
+      color: 'var(--violet)',
       Icon: Code2,
       onClick: onCodeHelp,
     },
@@ -66,28 +66,23 @@ export function ActionTilesGrid({
             key={tile.key}
             type="button"
             className="action-tile"
-            style={{ '--tile-accent': tile.accent }}
+            style={{ '--tile-color': tile.color }}
             disabled={isBusy}
             onClick={tile.onClick}
             aria-label={tile.ariaLabel}
           >
-            <span className="action-tile-icon" aria-hidden="true">
-              <IconComponent size={21} />
-            </span>
-            <span className="action-tile-body">
-              <span className="action-tile-title-row">
-                <span className="action-tile-title">{tile.label}</span>
-                {tile.badge && (
-                  <span className="action-tile-badge">{tile.badge}</span>
-                )}
+            <span className="action-tile-top">
+              <span className="action-tile-icon" aria-hidden="true">
+                <IconComponent size={18} strokeWidth={2} />
               </span>
+              {tile.badge && (
+                <span className="action-tile-badge">{tile.badge}</span>
+              )}
+            </span>
+            <span style={{ width: '100%', minWidth: 0 }}>
+              <span className="action-tile-title">{tile.label}</span>
               <span className="action-tile-subtitle">{tile.subtitle}</span>
             </span>
-            <ChevronRight
-              size={18}
-              className="action-tile-chevron"
-              aria-hidden="true"
-            />
           </button>
         );
       })}
@@ -110,8 +105,7 @@ export function ImageSourcePicker({ mode, onPick, onClose }) {
 
   if (!mode) return null;
 
-  const title = mode === 'scene' ? 'Describe Scene' : 'Read Text from Image';
-  const accent = mode === 'scene' ? 'var(--success)' : 'var(--warning)';
+  const title = mode === 'scene' ? 'Describe Scene' : 'Read Text';
 
   return (
     <div
@@ -138,8 +132,8 @@ export function ImageSourcePicker({ mode, onPick, onClose }) {
             <X size={20} />
           </button>
         </div>
-        <p className="settings-desc">
-          Choose whether to capture a live photo or pick an existing image or screenshot.
+        <p className="modal-subtitle" style={{ marginTop: 6, marginBottom: 16 }}>
+          Take a new photo or choose an existing image.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -148,25 +142,14 @@ export function ImageSourcePicker({ mode, onPick, onClose }) {
             className="source-option"
             onClick={() => onPick('camera')}
           >
-            <span
-              className="source-option-icon"
-              style={{
-                color: accent,
-                background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-              }}
-              aria-hidden="true"
-            >
-              <Camera size={21} />
+            <span className="source-icon" aria-hidden="true">
+              <Camera size={20} />
             </span>
             <span style={{ flex: 1 }}>
-              <span className="action-tile-title" style={{ display: 'block' }}>
-                Take Photo
-              </span>
-              <span className="action-tile-subtitle" style={{ display: 'block' }}>
-                Use your camera right now
-              </span>
+              <span className="action-tile-title">Take Photo</span>
+              <span className="action-tile-subtitle">Use your camera right now</span>
             </span>
-            <ChevronRight size={18} color="var(--text-muted)" aria-hidden="true" />
+            <ChevronRight size={18} color="var(--ink-muted)" aria-hidden="true" />
           </button>
 
           <button
@@ -174,25 +157,14 @@ export function ImageSourcePicker({ mode, onPick, onClose }) {
             className="source-option"
             onClick={() => onPick('gallery')}
           >
-            <span
-              className="source-option-icon"
-              style={{
-                color: 'var(--accent)',
-                background: 'rgba(56, 189, 248, 0.14)',
-              }}
-              aria-hidden="true"
-            >
-              <ImageIcon size={21} />
+            <span className="source-icon" aria-hidden="true">
+              <ImageIcon size={20} />
             </span>
             <span style={{ flex: 1 }}>
-              <span className="action-tile-title" style={{ display: 'block' }}>
-                Choose from Gallery or File
-              </span>
-              <span className="action-tile-subtitle" style={{ display: 'block' }}>
-                Pick a saved photo or screenshot
-              </span>
+              <span className="action-tile-title">Choose Photo</span>
+              <span className="action-tile-subtitle">Pick from gallery or files</span>
             </span>
-            <ChevronRight size={18} color="var(--text-muted)" aria-hidden="true" />
+            <ChevronRight size={18} color="var(--ink-muted)" aria-hidden="true" />
           </button>
         </div>
       </div>

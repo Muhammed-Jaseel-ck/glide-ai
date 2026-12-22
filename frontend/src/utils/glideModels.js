@@ -7,7 +7,34 @@ export const DESKTOP_BREAKPOINT = 880;
 export const STORAGE_KEYS = {
   backendUrl: 'glide_ai_backend_url',
   voiceSettings: 'glide_ai_voice_settings',
+  theme: 'glide_ai_theme',
 };
+
+export const THEMES = [
+  {
+    id: 'ivory',
+    label: 'Ivory',
+    description: 'Clean warm paper with matte obsidian ink',
+    swatch: ['#FFFFFF', '#111110'],
+    themeColor: '#FBFBF9',
+  },
+  {
+    id: 'graphite',
+    label: 'Graphite',
+    description: 'True neutral matte carbon with bone-white ink',
+    swatch: ['#27272A', '#F4F3EF'],
+    themeColor: '#0C0C0D',
+  },
+  {
+    id: 'sand',
+    label: 'Sand',
+    description: 'Warm linen editorial with terracotta accent',
+    swatch: ['#EFE7DA', '#B85432'],
+    themeColor: '#F6F0E6',
+  },
+];
+
+export const DEFAULT_THEME_ID = 'ivory';
 
 export const INITIAL_VOICE_SETTINGS = {
   autoSpeak: true,
@@ -15,7 +42,7 @@ export const INITIAL_VOICE_SETTINGS = {
 };
 
 export const INITIAL_REPLY =
-  'Tap the Talk button below to speak with Glide, or choose Read Doc, Scene, Read Text, or Code Help.';
+  'Tap the mic to speak with Glide, or choose a tool below.';
 
 export function normalizeTask(json) {
   return {
@@ -29,12 +56,12 @@ export function normalizeTask(json) {
 export function formatDocumentMeta(doc) {
   if (!doc) return '';
   if (doc.wordCount != null && doc.wordCount > 0) {
-    return `${doc.wordCount} ${doc.wordCount === 1 ? 'word' : 'words'} loaded`;
+    return `${doc.wordCount} ${doc.wordCount === 1 ? 'word' : 'words'}`;
   }
   if (doc.charCount != null && doc.charCount > 0) {
-    return `${doc.charCount} chars loaded`;
+    return `${doc.charCount} chars`;
   }
-  return 'Active context';
+  return 'Loaded';
 }
 
 export function normalizeHealth(json, latencyMs = null) {
@@ -141,21 +168,21 @@ export function describeConversationKind(kind) {
     case 'voice':
       return { label: 'Voice', color: 'var(--accent)' };
     case 'text':
-      return { label: 'Command', color: 'var(--accent)' };
+      return { label: 'Command', color: 'var(--ink-secondary)' };
     case 'document':
-      return { label: 'Document', color: 'var(--accent)' };
+      return { label: 'Document', color: 'var(--info)' };
     case 'scene':
       return { label: 'Scene', color: 'var(--success)' };
     case 'ocr':
-      return { label: 'OCR', color: 'var(--warning)' };
+      return { label: 'Read Text', color: 'var(--warning)' };
     case 'code':
       return { label: 'Code Help', color: 'var(--violet)' };
     case 'task':
       return { label: 'Task', color: 'var(--success)' };
     case 'error':
-      return { label: 'Alert', color: 'var(--danger-soft)' };
+      return { label: 'Alert', color: 'var(--danger)' };
     default:
-      return { label: 'Glide', color: 'var(--text-secondary)' };
+      return { label: 'Glide', color: 'var(--ink-secondary)' };
   }
 }
 
@@ -181,9 +208,6 @@ function cleanPart(value) {
   return text.length > 0 ? text : null;
 }
 
-/**
- * Parses the backend's 4-part spoken summary format when present.
- */
 export function parseStructuredCodeSummary(raw) {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) return null;

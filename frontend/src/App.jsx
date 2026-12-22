@@ -1,4 +1,4 @@
-import { ArrowUp, Mic, Settings, Sparkles, Square } from 'lucide-react';
+import { ArrowUp, Mic, Moon, Settings, Square, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionTilesGrid,
@@ -9,7 +9,7 @@ import {
   ActiveDocumentBanner,
   ConfirmationBanner,
 } from './components/ConfirmationBanner.jsx';
-import { HistorySheet, RecentActivityCard } from './components/HistorySheet.jsx';
+import { ActivityTabPanel } from './components/HistorySheet.jsx';
 import { ReplyStageCard } from './components/ReplyStageCard.jsx';
 import { SettingsDialog } from './components/SettingsDialog.jsx';
 import { TasksPanel } from './components/TasksPanel.jsx';
@@ -19,14 +19,25 @@ import { useSpeech } from './hooks/useSpeech.js';
 import { GlideApiClient, GlideApiException } from './services/glideApiClient.js';
 import {
   DEFAULT_BACKEND_URL,
-  DESKTOP_BREAKPOINT,
+  DEFAULT_THEME_ID,
   INITIAL_REPLY,
   INITIAL_VOICE_SETTINGS,
   MAX_HISTORY_ENTRIES,
   STORAGE_KEYS,
+  THEMES,
   cleanServerUrl,
   validateServerUrl,
 } from './utils/glideModels.js';
+
+function loadStoredTheme() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.theme);
+    if (THEMES.some((t) => t.id === saved)) return saved;
+  } catch {
+    // Ignore storage errors.
+  }
+  return DEFAULT_THEME_ID;
+}
 
 function loadStoredBackendUrl() {
   try {
@@ -60,6 +71,8 @@ function loadStoredVoiceSettings() {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(loadStoredTheme);
+  const [activeTab, setActiveTab] = useState('assist');
   const [backendUrl, setBackendUrl] = useState(loadStoredBackendUrl);
   const [voiceSettings, setVoiceSettings] = useState(loadStoredVoiceSettings);
   const [lastHealth, setLastHealth] = useState(null);
@@ -89,12 +102,8 @@ export default function App() {
   const toastTimerRef = useRef(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [codeHelpOpen, setCodeHelpOpen] = useState(false);
   const [imagePickerMode, setImagePickerMode] = useState(null);
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= DESKTOP_BREAKPOINT : true
-  );
   const [mainMicActive, setMainMicActive] = useState(false);
 
   const docInputRef = useRef(null);
@@ -119,10 +128,25 @@ export default function App() {
   }, [apiClient, backendUrl]);
 
   useEffect(() => {
-    const onResize = () => setIsWide(window.innerWidth >= DESKTOP_BREAKPOINT);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const themeObj = THEMES.find((t) => t.id === theme);
+    if (meta && themeObj) meta.setAttribute('content', themeObj.themeColor);
+    const statusMeta = document.querySelector(
+      'meta[name="apple-mobile-web-app-status-bar-style"]'
+    );
+    if (statusMeta) {
+      statusMeta.setAttribute(
+        'content',
+        theme === 'graphite' ? 'black-translucent' : 'default'
+      );
+    }
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.theme, theme);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [theme]);
 
   useEffect(() => {
     return () => {
@@ -135,6 +159,13 @@ export default function App() {
     setToast({ message, isError });
     toastTimerRef.current = setTimeout(() => setToast(null), 2200);
   }, []);
+
+  const handleToggleThemeQuick = useCallback(() => {
+    const idx = THEMES.findIndex((t) => t.id === theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    setTheme(next.id);
+    showToast(`${next.label} theme`);
+  }, [theme, showToast]);
 
   const recordHistory = useCallback(({ kind, reply, prompt = null, meta = null }) => {
     entryCounterRef.current += 1;
@@ -215,21 +246,22 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !settingsOpen && !historyOpen && !codeHelpOpen && !imagePickerMode) {
+      if (e.key === 'Escape' && !settingsOpen && !codeHelpOpen && !imagePickerMode) {
         handleUniversalStop();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, historyOpen, codeHelpOpen, imagePickerMode, handleUniversalStop]);
+  }, [settingsOpen, codeHelpOpen, imagePickerMode, handleUniversalStop]);
 
   const sendAssistQuery = useCallback(
     async (rawText, kind = 'text') => {
       const query = String(rawText ?? '').trim();
       if (!query) return;
 
+      setActiveTab('assist');
       setIsLoading(true);
-      setStatusLabel('Thinking…');
+      setStatusLabel('Thinking');
       setLatestPrompt(query);
 
       try {
@@ -251,9 +283,7 @@ export default function App() {
           reply: result.reply,
           meta: result.provider,
         });
-        if (result.tasksChanged) {
-          await fetchTasks();
-        }
+        if (result.tasksChanged) await fetchTasks();
         await speech.speak(result.reply);
       } catch (err) {
         if (err instanceof GlideApiException && err.isNetwork) {
@@ -359,7 +389,7 @@ export default function App() {
   async function handleRequestClearCompleted() {
     speech.stopSpeaking();
     setIsLoading(true);
-    setStatusLabel('Checking tasks…');
+    setStatusLabel('Checking');
     try {
       const staged = await apiClient.requestClearCompleted();
       setBackendConnected(true);
@@ -383,7 +413,7 @@ export default function App() {
   async function handleResolvePendingAction(endpoint) {
     speech.stopSpeaking();
     setIsLoading(true);
-    setStatusLabel(endpoint === 'confirm' ? 'Confirming…' : 'Cancelling…');
+    setStatusLabel(endpoint === 'confirm' ? 'Confirming' : 'Cancelling');
     try {
       const res = await apiClient.resolvePendingAction(endpoint);
       setBackendConnected(true);
@@ -418,8 +448,9 @@ export default function App() {
       return;
     }
 
+    setActiveTab('assist');
     setIsLoading(true);
-    setStatusLabel('Reading document…');
+    setStatusLabel('Reading');
     setLatestPrompt(`Uploaded ${file.name}`);
 
     try {
@@ -456,7 +487,7 @@ export default function App() {
       setLatestReply(reply);
       setStatusLabel('Ready');
       recordHistory({ kind: 'document', reply });
-      showToast('Active document removed.');
+      showToast('Document removed.');
       await speech.speak(reply);
     } catch (err) {
       if (err instanceof GlideApiException && err.isNetwork) {
@@ -478,11 +509,8 @@ export default function App() {
     setImagePickerMode(null);
     const input = imageInputRef.current;
     if (!input) return;
-    if (source === 'camera') {
-      input.setAttribute('capture', 'environment');
-    } else {
-      input.removeAttribute('capture');
-    }
+    if (source === 'camera') input.setAttribute('capture', 'environment');
+    else input.removeAttribute('capture');
     input.click();
   }
 
@@ -501,11 +529,12 @@ export default function App() {
     const mode = pendingVisionModeRef.current;
     const promptLabel =
       mode === 'scene'
-        ? `Scene description (${file.name || 'photo'})`
+        ? `Scene (${file.name || 'photo'})`
         : `Read text (${file.name || 'photo'})`;
 
+    setActiveTab('assist');
     setIsLoading(true);
-    setStatusLabel(mode === 'scene' ? 'Describing scene…' : 'Reading text…');
+    setStatusLabel(mode === 'scene' ? 'Describing' : 'Reading');
     setLatestPrompt(promptLabel);
 
     try {
@@ -532,7 +561,7 @@ export default function App() {
     }
   }
 
-  async function handleCopyText(text, label = 'Reply copied.') {
+  async function handleCopyText(text, label = 'Copied.') {
     if (!String(text ?? '').trim()) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -554,7 +583,8 @@ export default function App() {
       return;
     }
 
-    setStatusLabel('Listening…');
+    setActiveTab('assist');
+    setStatusLabel('Listening');
     setMainMicActive(true);
 
     const started = speech.startListening({
@@ -564,7 +594,7 @@ export default function App() {
       },
       onEnd: () => {
         setMainMicActive(false);
-        setStatusLabel((prev) => (prev === 'Listening…' ? 'Ready' : prev));
+        setStatusLabel((prev) => (prev === 'Listening' ? 'Ready' : prev));
       },
       onError: () => {
         setMainMicActive(false);
@@ -616,13 +646,12 @@ export default function App() {
       force: true,
       rateOverride: newVoice.speechRateMultiplier,
     });
-    setTimeout(() => {
-      loadInitialState();
-    }, 0);
+    setTimeout(() => loadInitialState(), 0);
   }
 
   const isListeningMain = mainMicActive && speech.isListening;
   const isAudioActive = speech.isSpeaking || speech.isListening;
+  const activeTaskCount = tasks.filter((t) => !t.completed).length;
 
   let voiceState = 'ready';
   if (isListeningMain) voiceState = 'listening';
@@ -638,46 +667,51 @@ export default function App() {
 
   const statusTooltip = backendConnected
     ? lastHealth?.latencyMs != null
-      ? `Connected to ${backendUrl} (${lastHealth.latencyMs} ms)`
+      ? `Connected (${lastHealth.latencyMs} ms)`
       : `Connected to ${backendUrl}`
     : `Cannot reach ${backendUrl}`;
 
-  const replyStage = (
-    <ReplyStageCard
-      voiceState={voiceState}
-      statusLabel={displayStatusLabel}
-      latestReply={latestReply}
-      latestPrompt={latestPrompt}
-      recognizedWords={speech.recognizedWords}
-      lastProvider={lastProvider}
-      isLoading={isLoading}
-      backendConnected={backendConnected}
-      historyCount={history.length}
-      onReplay={() => speech.speak(latestReply, { force: true })}
-      onCopy={() => handleCopyText(latestReply)}
-      onOpenHistory={() => setHistoryOpen(true)}
-      onRetryConnection={loadInitialState}
-      onOpenSettings={() => {
-        speech.stopSpeaking();
-        setSettingsOpen(true);
-      }}
-    />
+  const renderSegNav = (className = '') => (
+    <nav className={`seg-nav ${className}`.trim()} aria-label="Workspace">
+      <button
+        type="button"
+        className={`seg-tab${activeTab === 'assist' ? ' active' : ''}`}
+        aria-current={activeTab === 'assist' ? 'page' : undefined}
+        onClick={() => setActiveTab('assist')}
+      >
+        Assist
+      </button>
+      <button
+        type="button"
+        className={`seg-tab${activeTab === 'tasks' ? ' active' : ''}`}
+        aria-current={activeTab === 'tasks' ? 'page' : undefined}
+        onClick={() => setActiveTab('tasks')}
+      >
+        Tasks
+        {activeTaskCount > 0 && (
+          <span className="seg-badge">{activeTaskCount}</span>
+        )}
+      </button>
+      <button
+        type="button"
+        className={`seg-tab${activeTab === 'history' ? ' active' : ''}`}
+        aria-current={activeTab === 'history' ? 'page' : undefined}
+        onClick={() => setActiveTab('history')}
+      >
+        History
+        {history.length > 0 && (
+          <span className="seg-badge">{history.length}</span>
+        )}
+      </button>
+    </nav>
   );
 
-  const actionGrid = (
-    <ActionTilesGrid
-      isBusy={isLoading}
-      activeDocument={activeDocument}
-      onReadDoc={() => {
-        speech.stopSpeaking();
-        docInputRef.current?.click();
-      }}
-      onScene={() => handleOpenVision('scene')}
-      onReadText={() => handleOpenVision('ocr')}
-      onCodeHelp={() => {
-        speech.stopSpeaking();
-        setCodeHelpOpen(true);
-      }}
+  const confirmBanner = requiresConfirmation && pendingDescription && (
+    <ConfirmationBanner
+      description={pendingDescription}
+      isLoading={isLoading}
+      onConfirm={() => handleResolvePendingAction('confirm')}
+      onCancel={() => handleResolvePendingAction('cancel')}
     />
   );
 
@@ -693,35 +727,8 @@ export default function App() {
     />
   );
 
-  const confirmBanner = requiresConfirmation && pendingDescription && (
-    <ConfirmationBanner
-      description={pendingDescription}
-      isLoading={isLoading}
-      onConfirm={() => handleResolvePendingAction('confirm')}
-      onCancel={() => handleResolvePendingAction('cancel')}
-    />
-  );
-
-  const tasksPanel = (
-    <TasksPanel
-      tasks={tasks}
-      filter={taskFilter}
-      isRefreshing={isRefreshingTasks}
-      isCreatingTask={isCreatingTask}
-      isBusy={isLoading}
-      busyTaskIds={busyTaskIds}
-      onFilterChanged={setTaskFilter}
-      onRefresh={() => fetchTasks({ userTriggered: true })}
-      onCreateTask={handleCreateTask}
-      onToggleTask={handleToggleTask}
-      onRequestDeleteTask={handleRequestDeleteTask}
-      onRequestClearCompleted={handleRequestClearCompleted}
-    />
-  );
-
   return (
     <div className="glide-shell">
-      {/* Hidden file pickers */}
       <input
         ref={docInputRef}
         type="file"
@@ -737,21 +744,12 @@ export default function App() {
       />
 
       <header className="glide-header">
-        <div
-          className="glide-header-brand"
-          aria-label={
-            backendConnected
-              ? 'Glide AI, backend connected'
-              : 'Glide AI, backend offline'
-          }
-        >
-          <GlideBrandMark size={32} />
-          <h1 className="glide-title">Glide AI</h1>
+        <div className="header-brand-group">
+          <GlideBrandMark size={28} />
+          <h1 className="glide-title">Glide</h1>
           <button
             type="button"
-            className={`status-pill-btn ${
-              backendConnected ? 'online' : 'offline'
-            }`}
+            className={`conn-dot-btn ${backendConnected ? 'online' : 'offline'}`}
             title={statusTooltip}
             aria-label={statusTooltip}
             onClick={() => {
@@ -759,121 +757,189 @@ export default function App() {
               setSettingsOpen(true);
             }}
           >
-            <span className="status-dot" aria-hidden="true" />
-            <span>{backendConnected ? 'Online' : 'Offline'}</span>
+            <span className="conn-dot" aria-hidden="true" />
+            <span className="conn-label">
+              {backendConnected ? 'Online' : 'Offline'}
+            </span>
           </button>
         </div>
 
-        <div className="glide-header-actions">
+        {renderSegNav('desktop-only')}
+
+        <div className="header-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            title={`Theme: ${theme} (click to switch)`}
+            aria-label={`Switch theme. Current theme is ${theme}`}
+            onClick={handleToggleThemeQuick}
+          >
+            {theme === 'graphite' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+
           <button
             type="button"
             className="icon-btn"
             title="Settings"
-            aria-label="Server settings"
+            aria-label="Settings"
             onClick={() => {
               speech.stopSpeaking();
               setSettingsOpen(true);
             }}
           >
-            <Settings size={21} />
+            <Settings size={18} />
           </button>
 
           <button
             type="button"
-            className={`stop-speaking-btn${isAudioActive ? ' active' : ''}`}
-            aria-label="Stop Speaking. Stops Glide voice playback immediately, or press Escape"
+            className={`stop-pill${isAudioActive ? ' active' : ''}`}
+            aria-label="Stop speaking immediately, or press Escape"
             onClick={handleUniversalStop}
           >
-            <Square size={15} fill="currentColor" aria-hidden="true" />
-            <span>Stop Speaking</span>
+            <Square size={12} fill="currentColor" aria-hidden="true" />
+            <span>Stop</span>
           </button>
         </div>
       </header>
 
+      <div className="mobile-nav-bar">{renderSegNav()}</div>
+
       <main className="glide-main">
-        <div className="glide-container">
-          {isWide ? (
-            <div className="glide-grid">
-              <div className="glide-col">
-                {replyStage}
-                {actionGrid}
-                <RecentActivityCard
-                  entries={history}
-                  onSpeak={(text) => speech.speak(text, { force: true })}
-                  onCopy={(text) => handleCopyText(text)}
-                  onOpenAll={() => setHistoryOpen(true)}
-                />
-              </div>
-              <div className="glide-col">
-                {docBanner}
+        {activeTab === 'assist' && (
+          <div className="assist-canvas" key="assist">
+            <ReplyStageCard
+              voiceState={voiceState}
+              statusLabel={displayStatusLabel}
+              latestReply={latestReply}
+              latestPrompt={latestPrompt}
+              recognizedWords={speech.recognizedWords}
+              lastProvider={lastProvider}
+              isLoading={isLoading}
+              backendConnected={backendConnected}
+              onOrbClick={handleTapToTalk}
+              onReplay={() => speech.speak(latestReply, { force: true })}
+              onCopy={() => handleCopyText(latestReply)}
+              onRetryConnection={loadInitialState}
+              onOpenSettings={() => {
+                speech.stopSpeaking();
+                setSettingsOpen(true);
+              }}
+            />
+
+            {(docBanner || confirmBanner) && (
+              <div className="inline-banners">
                 {confirmBanner}
-                {tasksPanel}
+                {docBanner}
               </div>
-            </div>
-          ) : (
-            <div className="glide-stack">
-              {replyStage}
-              {docBanner}
-              {actionGrid}
-              {confirmBanner}
-              {tasksPanel}
-            </div>
-          )}
-        </div>
+            )}
+
+            <ActionTilesGrid
+              isBusy={isLoading}
+              activeDocument={activeDocument}
+              onReadDoc={() => {
+                speech.stopSpeaking();
+                docInputRef.current?.click();
+              }}
+              onScene={() => handleOpenVision('scene')}
+              onReadText={() => handleOpenVision('ocr')}
+              onCodeHelp={() => {
+                speech.stopSpeaking();
+                setCodeHelpOpen(true);
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === 'tasks' && (
+          <div className="page-canvas" key="tasks">
+            {confirmBanner && (
+              <div style={{ marginBottom: 18 }}>{confirmBanner}</div>
+            )}
+            <TasksPanel
+              tasks={tasks}
+              filter={taskFilter}
+              isRefreshing={isRefreshingTasks}
+              isCreatingTask={isCreatingTask}
+              isBusy={isLoading}
+              busyTaskIds={busyTaskIds}
+              onFilterChanged={setTaskFilter}
+              onRefresh={() => fetchTasks({ userTriggered: true })}
+              onCreateTask={handleCreateTask}
+              onToggleTask={handleToggleTask}
+              onRequestDeleteTask={handleRequestDeleteTask}
+              onRequestClearCompleted={handleRequestClearCompleted}
+            />
+          </div>
+        )}
+
+        {activeTab === 'history' && (
+          <div className="page-canvas" key="history">
+            <ActivityTabPanel
+              entries={history}
+              onSpeak={(text) => speech.speak(text, { force: true })}
+              onCopy={(text) => handleCopyText(text)}
+              onClear={() => {
+                setHistory([]);
+                showToast('History cleared.');
+              }}
+            />
+          </div>
+        )}
       </main>
 
       <footer className="glide-dock">
-        <div className="glide-dock-inner">
-          <form className="prompt-form" onSubmit={handleSubmitTyped}>
-            <span className="prompt-form-prefix" aria-hidden="true">
-              <Sparkles size={18} />
-            </span>
-            <input
-              type="text"
-              className="prompt-input"
-              value={typedPrompt}
-              onChange={(e) => setTypedPrompt(e.target.value)}
-              placeholder="Ask Glide or type a command…"
-              aria-label="Type a request for Glide"
-            />
-            <button
-              type="submit"
-              className="prompt-send-btn"
-              disabled={isLoading || !typedPrompt.trim()}
-              title="Send"
-              aria-label="Send typed message"
-            >
-              <ArrowUp size={20} />
-            </button>
-          </form>
+        <form className="composer-pill" onSubmit={handleSubmitTyped}>
+          <input
+            id="prompt-input"
+            name="prompt"
+            type="text"
+            className="composer-input"
+            value={typedPrompt}
+            onChange={(e) => setTypedPrompt(e.target.value)}
+            placeholder="Ask Glide anything…"
+            aria-label="Type a request for Glide"
+          />
+
+          <button
+            type="submit"
+            className="composer-send-btn"
+            disabled={isLoading || !typedPrompt.trim()}
+            title="Send"
+            aria-label="Send message"
+          >
+            <ArrowUp size={18} strokeWidth={2.2} />
+          </button>
 
           <button
             type="button"
-            className={`talk-btn${isListeningMain ? ' listening' : ''}`}
+            className={`composer-mic-btn${isListeningMain ? ' listening' : ''}`}
             disabled={isLoading}
             onClick={handleTapToTalk}
             aria-label={
               isListeningMain
-                ? 'Listening. Tap to stop and send your spoken request to Glide'
-                : 'Tap to Talk. Stops Glide speaking and starts voice input'
+                ? 'Listening. Tap to stop and send'
+                : 'Tap to talk'
             }
           >
             {isListeningMain ? (
               <>
                 <VoiceWaveformBars
                   voiceState="listening"
-                  color="var(--accent-dark-text)"
-                  height={20}
+                  color="#ffffff"
+                  height={16}
                 />
-                <span>Listening… Tap to Send</span>
+                <span className="mic-btn-label">Send</span>
               </>
             ) : (
               <>
-                <Mic size={24} aria-hidden="true" />
-                <span>Tap to Talk</span>
+                <Mic size={19} strokeWidth={2.2} aria-hidden="true" />
+                <span className="mic-btn-label">Talk</span>
               </>
             )}
           </button>
+        </form>
+        <div className="dock-footnote">
+          Press Esc to stop speaking · Click the theme icon to switch Ivory, Graphite, or Sand
         </div>
       </footer>
 
@@ -881,18 +947,6 @@ export default function App() {
         mode={imagePickerMode}
         onPick={handlePickImageSource}
         onClose={() => setImagePickerMode(null)}
-      />
-
-      <HistorySheet
-        open={historyOpen}
-        entries={history}
-        onSpeak={(text) => speech.speak(text, { force: true })}
-        onCopy={(text) => handleCopyText(text)}
-        onClear={() => {
-          setHistory([]);
-          showToast('Session history cleared.');
-        }}
-        onClose={() => setHistoryOpen(false)}
       />
 
       <CodeHelpSheet
@@ -909,6 +963,7 @@ export default function App() {
           setBackendConnected(true);
           setLatestPrompt(`Code: ${question}`);
           setLatestReply(summary);
+          setActiveTab('assist');
           recordHistory({
             kind: 'code',
             prompt: `Code: ${question}`,
@@ -924,6 +979,12 @@ export default function App() {
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
         initialHealth={lastHealth}
+        theme={theme}
+        onThemeChange={(newTheme) => {
+          setTheme(newTheme);
+          const found = THEMES.find((t) => t.id === newTheme);
+          if (found) showToast(`${found.label} theme`);
+        }}
         onValidationError={(msg) => speech.speak(msg, { force: true })}
         onTestVoice={(multiplier) =>
           speech.speak(
