@@ -10,7 +10,16 @@ export const STORAGE_KEYS = {
   theme: 'glide_ai_theme',
   history: 'glide_ai_history',
   historyRetention: 'glide_ai_history_retention',
+  aiProvider: 'glide_ai_provider',
 };
+
+export const AI_PROVIDER_OPTIONS = [
+  { id: 'gemini', label: 'Gemini', subtitle: 'Default fast multimodal AI' },
+  { id: 'deepseek', label: 'DeepSeek', subtitle: 'deepseek-flash' },
+  { id: 'groq', label: 'Groq', subtitle: 'Low-latency backup' },
+];
+
+export const DEFAULT_AI_PROVIDER = 'gemini';
 
 export const HISTORY_RETENTION_OPTIONS = [
   { id: '1h', label: '1 hour', ms: 60 * 60 * 1000 },
@@ -145,9 +154,13 @@ export function normalizeHealth(json, latencyMs = null) {
   const aiJson = json.ai_configured;
   let groqConfigured = null;
   let geminiConfigured = null;
+  let deepseekConfigured = null;
   if (aiJson && typeof aiJson === 'object') {
     groqConfigured = aiJson.groq === true;
     geminiConfigured = aiJson.gemini === true;
+    if ('deepseek' in aiJson) {
+      deepseekConfigured = aiJson.deepseek === true;
+    }
   }
 
   return {
@@ -158,6 +171,7 @@ export function normalizeHealth(json, latencyMs = null) {
       typeof json.pending_description === 'string' ? json.pending_description : null,
     groqConfigured,
     geminiConfigured,
+    deepseekConfigured,
     latencyMs,
   };
 }
@@ -210,8 +224,9 @@ export function normalizeConfirmationStage(json) {
 
 export function friendlyProvider(raw) {
   if (!raw) return '';
-  if (raw.startsWith('groq:')) return 'Groq';
-  if (raw.startsWith('gemini:')) return 'Gemini';
+  if (raw.startsWith('groq:') || raw === 'groq') return 'Groq';
+  if (raw.startsWith('gemini:') || raw === 'gemini') return 'Gemini';
+  if (raw.startsWith('deepseek:') || raw === 'deepseek') return 'DeepSeek';
   return raw;
 }
 

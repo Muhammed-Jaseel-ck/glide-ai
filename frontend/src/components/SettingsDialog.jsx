@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Volume2, Wifi, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { GlideApiClient } from '../services/glideApiClient.js';
 import {
+  AI_PROVIDER_OPTIONS,
   HISTORY_RETENTION_OPTIONS,
   THEMES,
   cleanServerUrl,
@@ -14,6 +15,7 @@ export function SettingsDialog({
   defaultUrl,
   initialVoiceSettings,
   availableVoices = [],
+  initialAiProvider,
   initialHistoryRetention,
   initialHealth,
   theme,
@@ -25,6 +27,7 @@ export function SettingsDialog({
 }) {
   const [url, setUrl] = useState(initialUrl);
   const [voiceSettings, setVoiceSettings] = useState(initialVoiceSettings);
+  const [aiProvider, setAiProvider] = useState(initialAiProvider);
   const [historyRetention, setHistoryRetention] = useState(
     initialHistoryRetention
   );
@@ -37,6 +40,7 @@ export function SettingsDialog({
     if (!open) return;
     setUrl(initialUrl);
     setVoiceSettings(initialVoiceSettings);
+    setAiProvider(initialAiProvider);
     setHistoryRetention(initialHistoryRetention);
     setHealth(initialHealth);
     setTesting(false);
@@ -46,6 +50,7 @@ export function SettingsDialog({
     open,
     initialUrl,
     initialVoiceSettings,
+    initialAiProvider,
     initialHistoryRetention,
     initialHealth,
   ]);
@@ -99,7 +104,7 @@ export function SettingsDialog({
     }
     const cleaned = cleanServerUrl(url);
     onClose();
-    onSave(cleaned, voiceSettings, historyRetention);
+    onSave(cleaned, voiceSettings, historyRetention, aiProvider);
   }
 
   return (
@@ -158,6 +163,57 @@ export function SettingsDialog({
 
         <hr className="modal-divider" />
 
+        <h3 className="section-label">AI Model</h3>
+        <div className="theme-grid" role="group" aria-label="AI model provider">
+          {AI_PROVIDER_OPTIONS.map((opt) => {
+            const selected = opt.id === aiProvider;
+            let configured = null;
+            if (health) {
+              if (opt.id === 'gemini') configured = health.geminiConfigured;
+              else if (opt.id === 'deepseek') configured = health.deepseekConfigured;
+              else if (opt.id === 'groq') configured = health.groqConfigured;
+            }
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`theme-card${selected ? ' selected' : ''}`}
+                aria-pressed={selected}
+                aria-label={`${opt.label} AI model`}
+                onClick={() => setAiProvider(opt.id)}
+              >
+                <span className="model-card-top">
+                  <span>{opt.label}</span>
+                  {configured !== null && (
+                    <span
+                      className={`model-status-dot ${configured ? 'ok' : 'warn'}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+                <span className="model-card-sub">
+                  {configured === false
+                    ? 'Key missing'
+                    : configured === true
+                      ? 'Ready'
+                      : opt.id === 'deepseek'
+                        ? 'deepseek-flash'
+                        : opt.id === 'gemini'
+                          ? 'Default'
+                          : 'Backup'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {aiProvider === 'deepseek' && health?.deepseekConfigured === false && (
+          <div className="field-error" style={{ color: 'var(--warning)' }}>
+            Add DEEPSEEK_API_KEY in Render backend environment variables to enable DeepSeek.
+          </div>
+        )}
+
+        <hr className="modal-divider" />
+
         <h3 className="section-label">Backend Server</h3>
         <input
           id="backend-url-input"
@@ -202,22 +258,10 @@ export function SettingsDialog({
         {testError && <div className="field-error">{testError}</div>}
 
         {health &&
-          (health.groqConfigured !== null || health.geminiConfigured !== null) && (
+          (health.groqConfigured !== null ||
+            health.geminiConfigured !== null ||
+            health.deepseekConfigured !== null) && (
             <div className="provider-chips">
-              {health.groqConfigured !== null && (
-                <span
-                  className={`provider-chip ${
-                    health.groqConfigured ? 'ok' : 'warn'
-                  }`}
-                >
-                  {health.groqConfigured ? (
-                    <CheckCircle2 size={12} />
-                  ) : (
-                    <AlertCircle size={12} />
-                  )}
-                  {health.groqConfigured ? 'Groq Ready' : 'Groq Missing'}
-                </span>
-              )}
               {health.geminiConfigured !== null && (
                 <span
                   className={`provider-chip ${
@@ -230,6 +274,34 @@ export function SettingsDialog({
                     <AlertCircle size={12} />
                   )}
                   {health.geminiConfigured ? 'Gemini Ready' : 'Gemini Missing'}
+                </span>
+              )}
+              {health.deepseekConfigured !== null && (
+                <span
+                  className={`provider-chip ${
+                    health.deepseekConfigured ? 'ok' : 'warn'
+                  }`}
+                >
+                  {health.deepseekConfigured ? (
+                    <CheckCircle2 size={12} />
+                  ) : (
+                    <AlertCircle size={12} />
+                  )}
+                  {health.deepseekConfigured ? 'DeepSeek Ready' : 'DeepSeek Missing'}
+                </span>
+              )}
+              {health.groqConfigured !== null && (
+                <span
+                  className={`provider-chip ${
+                    health.groqConfigured ? 'ok' : 'warn'
+                  }`}
+                >
+                  {health.groqConfigured ? (
+                    <CheckCircle2 size={12} />
+                  ) : (
+                    <AlertCircle size={12} />
+                  )}
+                  {health.groqConfigured ? 'Groq Ready' : 'Groq Missing'}
                 </span>
               )}
             </div>

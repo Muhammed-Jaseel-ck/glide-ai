@@ -21,6 +21,7 @@ import {
 export function CodeHelpSheet({
   open,
   apiClient,
+  aiProvider = 'gemini',
   activeDocName,
   onSpeak,
   onStopSpeaking,
@@ -166,6 +167,7 @@ export function CodeHelpSheet({
       const result = await apiClient.analyzeCode({
         question: trimmedQuestion,
         code,
+        provider: aiProvider,
       });
       setSpokenSummary(result.spokenSummary);
       setCodeFix(result.codeFix);

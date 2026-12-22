@@ -32,6 +32,7 @@ class GlideBackendTests(unittest.TestCase):
         self.assertIn("ai_configured", body)
         self.assertIn("groq", body["ai_configured"])
         self.assertIn("gemini", body["ai_configured"])
+        self.assertIn("deepseek", body["ai_configured"])
         self.assertEqual(body["task_counts"], {"total": 0, "active": 0, "completed": 0})
 
         doc_res = self.client.get("/document")
@@ -78,30 +79,71 @@ class GlideBackendTests(unittest.TestCase):
             calls.append("gemini")
             return glide_main.AssistModelOutput(reply="Hi from Gemini!", intent="none")
 
+        def fake_deepseek(_sys: str, _usr: str, _key: str):
+            calls.append("deepseek")
+            return glide_main.AssistModelOutput(reply="Hi from DeepSeek!", intent="none")
+
         def fake_groq(_sys: str, _usr: str, _key: str):
             calls.append("groq")
             return glide_main.AssistModelOutput(reply="Hi from Groq!", intent="none")
 
-        with patch.object(glide_main, "_get_api_keys", return_value=("g-key", "gem-key")):
+        with patch.object(
+            glide_main, "_get_api_keys", return_value=("g-key", "gem-key", "ds-key")
+        ):
             result, provider = glide_main._run_with_fallback(
-                fake_groq, fake_gemini, "sys", "hello"
+                fake_groq, fake_gemini, "sys", "hello", deepseek_fn=fake_deepseek
             )
             self.assertEqual(calls, ["gemini"])
             self.assertTrue(provider.startswith("gemini:"))
             self.assertEqual(result.reply, "Hi from Gemini!")
 
+            # Explicit DeepSeek selection routes to DeepSeek first
+            calls.clear()
+            result_ds, provider_ds = glide_main._run_with_fallback(
+                fake_groq,
+                fake_gemini,
+                "sys",
+                "hello",
+                deepseek_fn=fake_deepseek,
+                preferred_provider="deepseek",
+            )
+            self.assertEqual(calls, ["deepseek"])
+            self.assertTrue(provider_ds.startswith("deepseek:"))
+            self.assertEqual(result_ds.reply, "Hi from DeepSeek!")
+
+            # When Gemini fails, auto falls back to DeepSeek then Groq
             calls.clear()
 
             def failing_gemini(_sys: str, _usr: str, _key: str):
                 calls.append("gemini")
                 raise RuntimeError("boom")
 
+            def failing_deepseek(_sys: str, _usr: str, _key: str):
+                calls.append("deepseek")
+                raise RuntimeError("ds boom")
+
             result2, provider2 = glide_main._run_with_fallback(
-                fake_groq, failing_gemini, "sys", "hello"
+                fake_groq, failing_gemini, "sys", "hello", deepseek_fn=failing_deepseek
             )
-            self.assertEqual(calls, ["gemini", "groq"])
+            self.assertEqual(calls, ["gemini", "deepseek", "groq"])
             self.assertTrue(provider2.startswith("groq:"))
             self.assertEqual(result2.reply, "Hi from Groq!")
+
+        # Missing DEEPSEEK_API_KEY raises clear 503 when explicitly selected
+        with patch.object(
+            glide_main, "_get_api_keys", return_value=("g-key", "gem-key", "")
+        ):
+            with self.assertRaises(glide_main.HTTPException) as ctx:
+                glide_main._run_with_fallback(
+                    fake_groq,
+                    fake_gemini,
+                    "sys",
+                    "hello",
+                    deepseek_fn=fake_deepseek,
+                    preferred_provider="deepseek",
+                )
+            self.assertEqual(ctx.exception.status_code, 503)
+            self.assertIn("DEEPSEEK_API_KEY", ctx.exception.detail)
 
     def test_assist_delete_task_executes_immediately(self) -> None:
         self.client.post("/tasks", json={"title": "Call mom"})

@@ -6,6 +6,8 @@ import os
 import re
 import sqlite3
 import threading
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal, Optional, TypeVar
@@ -31,6 +33,13 @@ load_dotenv(ENV_FILE, override=False)
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "glide_tasks.db"))).expanduser()
 APP_NAME = "Glide AI"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
+DEEPSEEK_MODEL = (
+    os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+)
+DEEPSEEK_BASE_URL = (
+    os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip().rstrip("/")
+    or "https://api.deepseek.com"
+)
 GEMINI_MODEL = (
     os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     or "gemini-3.5-flash-lite"
@@ -76,6 +85,10 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 
 class AssistRequest(BaseModel):
     text: str = Field(..., min_length=1, description="User spoken or typed query.")
+    provider: Optional[Literal["auto", "gemini", "deepseek", "groq"]] = Field(
+        default="auto",
+        description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
+    )
 
 
 class CreateTaskRequest(BaseModel):
@@ -110,6 +123,10 @@ class CodeHelpRequest(BaseModel):
     code: Optional[str] = Field(
         default=None,
         description="Code snippet to inspect. Falls back to the active loaded document if empty.",
+    )
+    provider: Optional[Literal["auto", "gemini", "deepseek", "groq"]] = Field(
+        default="auto",
+        description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
     )
 
 
@@ -313,8 +330,8 @@ def extract_document_text(
         return file_bytes.decode("latin-1", errors="replace").strip()
 
 
-def _get_api_keys() -> tuple[str, str]:
-    """Return (groq_key, gemini_key), preferring real env vars over .env fallback."""
+def _get_api_keys() -> tuple[str, str, str]:
+    """Return (groq_key, gemini_key, deepseek_key), preferring env vars over .env."""
     file_values = dotenv_values(ENV_FILE) if ENV_FILE.is_file() else {}
     gemini_key = (
         os.getenv("GEMINI_API_KEY") or file_values.get("GEMINI_API_KEY") or ""
@@ -322,7 +339,10 @@ def _get_api_keys() -> tuple[str, str]:
     groq_key = (
         os.getenv("GROQ_API_KEY") or file_values.get("GROQ_API_KEY") or ""
     ).strip()
-    return groq_key, gemini_key
+    deepseek_key = (
+        os.getenv("DEEPSEEK_API_KEY") or file_values.get("DEEPSEEK_API_KEY") or ""
+    ).strip()
+    return groq_key, gemini_key, deepseek_key
 
 
 def _extract_json_dict(raw_text: str) -> dict:
@@ -557,36 +577,181 @@ def _call_gemini_code_help(
     )
 
 
+def _call_deepseek_raw(
+    system_prompt: str,
+    user_prompt: str,
+    deepseek_key: str,
+    *,
+    json_mode: bool = False,
+    temperature: float = 0.4,
+) -> str:
+    payload: dict = {
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "stream": False,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
+    req = urllib.request.Request(
+        f"{DEEPSEEK_BASE_URL}/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {deepseek_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:240]
+        raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("DeepSeek returned no choices.")
+    message = choices[0].get("message") or {}
+    return str(message.get("content") or "").strip()
+
+
+def _call_deepseek_text(
+    system_prompt: str, user_prompt: str, deepseek_key: str
+) -> str:
+    return clean_for_speech(
+        _call_deepseek_raw(
+            system_prompt,
+            user_prompt,
+            deepseek_key,
+            json_mode=False,
+            temperature=0.3,
+        )
+    )
+
+
+def _call_deepseek_assist(
+    system_prompt: str, user_prompt: str, deepseek_key: str
+) -> AssistModelOutput:
+    try:
+        raw = _call_deepseek_raw(
+            system_prompt,
+            user_prompt,
+            deepseek_key,
+            json_mode=True,
+            temperature=0.5,
+        )
+        return _parse_assist_output(raw)
+    except Exception as json_exc:
+        logger.warning(
+            "DeepSeek JSON assist failed (%s); retrying plain spoken text.",
+            json_exc,
+        )
+        raw_plain = _call_deepseek_raw(
+            _PLAIN_ASSIST_SYSTEM_PROMPT,
+            user_prompt,
+            deepseek_key,
+            json_mode=False,
+            temperature=0.5,
+        )
+        try:
+            return _parse_assist_output(raw_plain)
+        except Exception:
+            cleaned = clean_for_speech(raw_plain)
+            if not cleaned or cleaned.startswith("{"):
+                raise json_exc
+            return AssistModelOutput(reply=cleaned, intent="none")
+
+
+def _call_deepseek_code_help(
+    system_prompt: str, user_prompt: str, deepseek_key: str
+) -> CodeHelpModelOutput:
+    raw = _call_deepseek_raw(
+        system_prompt,
+        user_prompt,
+        deepseek_key,
+        json_mode=True,
+        temperature=0.2,
+    )
+    return _parse_code_help_output(raw)
+
+
+def _normalize_provider(raw: Optional[str]) -> str:
+    value = (raw or "auto").strip().lower()
+    if value in ("gemini", "deepseek", "groq", "auto"):
+        return value
+    return "auto"
+
+
 def _run_with_fallback(
     groq_fn,
     gemini_fn,
     system_prompt: str,
     user_prompt: str,
+    deepseek_fn=None,
+    preferred_provider: Optional[str] = "auto",
 ) -> tuple[object, str]:
-    groq_key, gemini_key = _get_api_keys()
-    if not groq_key and not gemini_key:
-        raise HTTPException(
-            status_code=503,
-            detail="No API keys configured. Add GEMINI_API_KEY or GROQ_API_KEY to backend/.env.",
+    groq_key, gemini_key, deepseek_key = _get_api_keys()
+    pref = _normalize_provider(preferred_provider)
+
+    candidates: dict[str, tuple[str, object, str]] = {
+        "gemini": (gemini_key, gemini_fn, f"gemini:{GEMINI_MODEL}"),
+        "groq": (groq_key, groq_fn, f"groq:{GROQ_MODEL}"),
+    }
+    if deepseek_fn is not None:
+        candidates["deepseek"] = (
+            deepseek_key,
+            deepseek_fn,
+            f"deepseek:{DEEPSEEK_MODEL}",
         )
 
-    errors: list[str] = []
-    if gemini_key:
-        try:
-            return (
-                gemini_fn(system_prompt, user_prompt, gemini_key),
-                f"gemini:{GEMINI_MODEL}",
-            )
-        except Exception as exc:
-            logger.warning("Gemini call failed, attempting Groq fallback: %s", exc)
-            errors.append(f"Gemini failed: {exc}")
+    if pref == "deepseek" and not deepseek_key:
+        raise HTTPException(
+            status_code=503,
+            detail="DEEPSEEK_API_KEY is not configured on the server. Add DEEPSEEK_API_KEY in Render environment variables or switch AI Model to Gemini.",
+        )
+    if pref == "gemini" and not gemini_key:
+        raise HTTPException(
+            status_code=503,
+            detail="GEMINI_API_KEY is not configured on the server.",
+        )
+    if pref == "groq" and not groq_key:
+        raise HTTPException(
+            status_code=503,
+            detail="GROQ_API_KEY is not configured on the server.",
+        )
 
-    if groq_key:
+    if not groq_key and not gemini_key and not deepseek_key:
+        raise HTTPException(
+            status_code=503,
+            detail="No API keys configured. Add GEMINI_API_KEY, DEEPSEEK_API_KEY, or GROQ_API_KEY.",
+        )
+
+    order_map = {
+        "auto": ["gemini", "deepseek", "groq"],
+        "gemini": ["gemini", "deepseek", "groq"],
+        "deepseek": ["deepseek", "gemini", "groq"],
+        "groq": ["groq", "gemini", "deepseek"],
+    }
+    order = order_map[pref]
+
+    errors: list[str] = []
+    for name in order:
+        entry = candidates.get(name)
+        if entry is None:
+            continue
+        key, fn, label = entry
+        if not key or fn is None:
+            continue
         try:
-            return groq_fn(system_prompt, user_prompt, groq_key), f"groq:{GROQ_MODEL}"
+            return fn(system_prompt, user_prompt, key), label
         except Exception as exc:
-            logger.warning("Groq call failed: %s", exc)
-            errors.append(f"Groq failed: {exc}")
+            logger.warning("%s call failed, attempting fallback: %s", name, exc)
+            errors.append(f"{name} failed: {exc}")
 
     raise HTTPException(
         status_code=503,
@@ -619,8 +784,11 @@ def _call_gemini_text(system_prompt: str, user_prompt: str, gemini_key: str) -> 
     return clean_for_speech(_safe_gemini_text(response))
 
 
-def summarize_document_for_speech(filename: str, text: str) -> str:
-    groq_key, gemini_key = _get_api_keys()
+def summarize_document_for_speech(
+    filename: str, text: str, preferred_provider: Optional[str] = "auto"
+) -> str:
+    groq_key, gemini_key, deepseek_key = _get_api_keys()
+    pref = _normalize_provider(preferred_provider)
     excerpt = text[:MAX_DOC_CONTEXT_CHARS]
     system_prompt = (
         "You are Glide AI, an assistant for blind and low-vision users. "
@@ -629,21 +797,27 @@ def summarize_document_for_speech(filename: str, text: str) -> str:
     )
     user_prompt = f"Document filename: {filename}\n\nDocument content:\n{excerpt}"
 
-    if gemini_key:
+    providers = {
+        "gemini": (gemini_key, _call_gemini_text),
+        "deepseek": (deepseek_key, _call_deepseek_text),
+        "groq": (groq_key, _call_groq_text),
+    }
+    order_map = {
+        "auto": ["gemini", "deepseek", "groq"],
+        "gemini": ["gemini", "deepseek", "groq"],
+        "deepseek": ["deepseek", "gemini", "groq"],
+        "groq": ["groq", "gemini", "deepseek"],
+    }
+    for name in order_map[pref]:
+        key, fn = providers[name]
+        if not key:
+            continue
         try:
-            summary = _call_gemini_text(system_prompt, user_prompt, gemini_key)
+            summary = fn(system_prompt, user_prompt, key)
             if summary:
                 return summary
         except Exception as exc:
-            logger.warning("Gemini document summary failed: %s", exc)
-
-    if groq_key:
-        try:
-            summary = _call_groq_text(system_prompt, user_prompt, groq_key)
-            if summary:
-                return summary
-        except Exception as exc:
-            logger.warning("Groq document summary failed: %s", exc)
+            logger.warning("%s document summary failed: %s", name, exc)
 
     word_count = len(text.split())
     preview = clean_for_speech(text[:220])
@@ -866,7 +1040,7 @@ def root() -> dict:
 def health_check() -> dict:
     doc_name, doc_text = _get_active_document_snapshot()
     pending = _get_pending_action()
-    groq_key, gemini_key = _get_api_keys()
+    groq_key, gemini_key, deepseek_key = _get_api_keys()
     return {
         "status": "ok",
         "app_name": APP_NAME,
@@ -885,6 +1059,12 @@ def health_check() -> dict:
         "ai_configured": {
             "groq": bool(groq_key),
             "gemini": bool(gemini_key),
+            "deepseek": bool(deepseek_key),
+        },
+        "models": {
+            "gemini": GEMINI_MODEL,
+            "deepseek": DEEPSEEK_MODEL,
+            "groq": GROQ_MODEL,
         },
         "task_counts": _get_task_counts(),
     }
@@ -1031,6 +1211,8 @@ def assist(request: AssistRequest) -> dict:
         _call_gemini_assist,
         system_prompt,
         user_prompt,
+        deepseek_fn=_call_deepseek_assist,
+        preferred_provider=request.provider,
     )
     result: AssistModelOutput = raw_result  # type: ignore[assignment]
 
@@ -1119,6 +1301,8 @@ def code_help(request: CodeHelpRequest) -> dict:
         _call_gemini_code_help,
         system_prompt,
         user_prompt,
+        deepseek_fn=_call_deepseek_code_help,
+        preferred_provider=request.provider,
     )
     result: CodeHelpModelOutput = raw_result  # type: ignore[assignment]
 
@@ -1132,7 +1316,10 @@ def code_help(request: CodeHelpRequest) -> dict:
 
 
 @app.post("/document")
-async def upload_document(file: UploadFile = File(...)) -> dict:
+async def upload_document(
+    file: UploadFile = File(...),
+    provider: str = Form("auto"),
+) -> dict:
     file_bytes = await file.read(MAX_DOCUMENT_BYTES + 1)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded document is empty.")
@@ -1152,7 +1339,9 @@ async def upload_document(file: UploadFile = File(...)) -> dict:
 
     _set_active_document(filename, extracted_text)
 
-    summary = summarize_document_for_speech(filename, extracted_text)
+    summary = summarize_document_for_speech(
+        filename, extracted_text, preferred_provider=provider
+    )
     return {
         "document_name": filename,
         "char_count": len(extracted_text),
@@ -1193,7 +1382,7 @@ async def analyze_vision(
             detail="Image is too large. Please upload an image smaller than 15 MB.",
         )
 
-    _, gemini_key = _get_api_keys()
+    _, gemini_key, _ = _get_api_keys()
     if not gemini_key:
         raise HTTPException(
             status_code=503,

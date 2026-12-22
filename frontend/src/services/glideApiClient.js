@@ -178,19 +178,19 @@ export class GlideApiClient {
     return normalizeAssist(data);
   }
 
-  async sendAssistQuery(text) {
+  async sendAssistQuery(text, { provider = 'auto' } = {}) {
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/assist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, provider }),
         signal,
       })
     );
     return normalizeAssist(data);
   }
 
-  async analyzeCode({ question, code }) {
+  async analyzeCode({ question, code, provider = 'auto' }) {
     const cleanedCode = typeof code === 'string' ? code.trim() : '';
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/code-help'), {
@@ -199,6 +199,7 @@ export class GlideApiClient {
         body: JSON.stringify({
           question,
           code: cleanedCode.length === 0 ? null : cleanedCode,
+          provider,
         }),
         signal,
       })
@@ -206,9 +207,10 @@ export class GlideApiClient {
     return normalizeCodeHelp(data);
   }
 
-  async uploadDocument(file) {
+  async uploadDocument(file, { provider = 'auto' } = {}) {
     const formData = new FormData();
     formData.append('file', file, file.name);
+    formData.append('provider', provider);
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/document'), {
         method: 'POST',

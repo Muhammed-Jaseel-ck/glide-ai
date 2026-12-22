@@ -15,6 +15,7 @@ export function ReplyStageCard({
   latestPrompt,
   recognizedWords,
   lastProvider,
+  selectedProvider,
   isLoading,
   isLiveMode,
   backendConnected,
@@ -25,7 +26,7 @@ export function ReplyStageCard({
   onRetryConnection,
   onOpenSettings,
 }) {
-  const providerBadge = friendlyProvider(lastProvider);
+  const providerBadge = friendlyProvider(lastProvider || selectedProvider);
   const isWelcome = latestReply === INITIAL_REPLY && !latestPrompt;
   const isLong = latestReply.length > 180;
 
@@ -46,9 +47,15 @@ export function ReplyStageCard({
         <span>{isLiveMode && voiceState === 'ready' ? 'Live' : statusLabel}</span>
         {isLoading && <span className="spinner" aria-hidden="true" />}
         {providerBadge && (
-          <span className="hero-provider-tag" aria-hidden="true">
+          <button
+            type="button"
+            className="hero-provider-tag"
+            onClick={onOpenSettings}
+            aria-label={`AI model: ${providerBadge}. Tap to change model`}
+            title="Change AI model"
+          >
             {providerBadge}
-          </span>
+          </button>
         )}
       </div>
 

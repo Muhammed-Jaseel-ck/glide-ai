@@ -16,6 +16,8 @@ import { GlideBrandMark, VoiceWaveformBars } from './components/VoiceOrb.jsx';
 import { useSpeech } from './hooks/useSpeech.js';
 import { GlideApiClient, GlideApiException } from './services/glideApiClient.js';
 import {
+  AI_PROVIDER_OPTIONS,
+  DEFAULT_AI_PROVIDER,
   DEFAULT_BACKEND_URL,
   DEFAULT_HISTORY_RETENTION,
   DEFAULT_THEME_ID,
@@ -26,10 +28,23 @@ import {
   STORAGE_KEYS,
   THEMES,
   cleanServerUrl,
+  friendlyProvider,
   getRetentionOption,
   pruneHistoryEntries,
   validateServerUrl,
 } from './utils/glideModels.js';
+
+function loadStoredAiProvider() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.aiProvider);
+    if (AI_PROVIDER_OPTIONS.some((opt) => opt.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return DEFAULT_AI_PROVIDER;
+}
 
 function loadStoredRetention() {
   try {
@@ -100,6 +115,7 @@ export default function App() {
   const [theme, setTheme] = useState(loadStoredTheme);
   const [activeTab, setActiveTab] = useState('assist');
   const [backendUrl, setBackendUrl] = useState(loadStoredBackendUrl);
+  const [aiProvider, setAiProvider] = useState(loadStoredAiProvider);
   const [voiceSettings, setVoiceSettings] = useState(loadStoredVoiceSettings);
   const [lastHealth, setLastHealth] = useState(null);
   const [backendConnected, setBackendConnected] = useState(false);
@@ -391,7 +407,9 @@ export default function App() {
       setLatestPrompt(query);
 
       try {
-        const result = await apiClient.sendAssistQuery(query);
+        const result = await apiClient.sendAssistQuery(query, {
+          provider: aiProvider,
+        });
         setBackendConnected(true);
         setLatestReply(result.reply);
         if (result.provider) setLastProvider(result.provider);
@@ -444,7 +462,7 @@ export default function App() {
         }
       }
     },
-    [apiClient, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
+    [aiClient, aiProvider, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
   );
 
   async function handleCreateTask(title) {
@@ -613,7 +631,9 @@ export default function App() {
     setLatestPrompt(`Uploaded ${file.name}`);
 
     try {
-      const result = await apiClient.uploadDocument(file);
+      const result = await apiClient.uploadDocument(file, {
+        provider: aiProvider,
+      });
       setBackendConnected(true);
       setActiveDocument(result.document);
       setLatestReply(result.summary);
@@ -884,11 +904,17 @@ export default function App() {
     await sendAssistQuery(cleaned, 'text');
   }
 
-  function handleSaveSettings(newUrl, newVoice, newRetention) {
+  function handleSaveSettings(newUrl, newVoice, newRetention, newAiProvider) {
     const urlChanged = newUrl !== backendUrl;
     const retentionChanged = newRetention && newRetention !== historyRetention;
+    const providerChanged = newAiProvider && newAiProvider !== aiProvider;
     setBackendUrl(newUrl);
     setVoiceSettings(newVoice);
+
+    if (providerChanged) {
+      setAiProvider(newAiProvider);
+      setLastProvider(null);
+    }
 
     if (retentionChanged) {
       setHistoryRetention(newRetention);
@@ -907,6 +933,9 @@ export default function App() {
           newRetention
         );
       }
+      if (newAiProvider) {
+        window.localStorage.setItem(STORAGE_KEYS.aiProvider, newAiProvider);
+      }
     } catch {
       // Ignore storage errors.
     }
@@ -917,7 +946,9 @@ export default function App() {
       setLastHealth(null);
     }
 
-    if (retentionChanged) {
+    if (providerChanged) {
+      showToast(`AI model set to ${friendlyProvider(newAiProvider)}.`);
+    } else if (retentionChanged) {
       const opt = getRetentionOption(newRetention);
       showToast(
         opt.ms == null
@@ -1099,6 +1130,7 @@ export default function App() {
               latestPrompt={latestPrompt}
               recognizedWords={speech.recognizedWords}
               lastProvider={lastProvider}
+              selectedProvider={aiProvider}
               isLoading={isLoading}
               isLiveMode={isLiveMode}
               backendConnected={backendConnected}
@@ -1256,6 +1288,7 @@ export default function App() {
       <CodeHelpSheet
         open={codeHelpOpen}
         apiClient={apiClient}
+        aiProvider={aiProvider}
         activeDocName={activeDocument?.name ?? null}
         onSpeak={(text) => speech.speak(text)}
         onStopSpeaking={speech.stopSpeaking}
@@ -1283,6 +1316,7 @@ export default function App() {
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
         availableVoices={speech.availableVoices}
+        initialAiProvider={aiProvider}
         initialHistoryRetention={historyRetention}
         initialHealth={lastHealth}
         theme={theme}
