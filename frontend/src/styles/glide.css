@@ -6,6 +6,7 @@
 
 :root,
 :root[data-theme='ivory'] {
+  color-scheme: light;
   --bg: #fbfbf9;
   --bg-subtle: #f4f3ef;
   --surface: #ffffff;
@@ -51,6 +52,7 @@
 }
 
 :root[data-theme='graphite'] {
+  color-scheme: dark;
   --bg: #0c0c0d;
   --bg-subtle: #121214;
   --surface: #161618;
@@ -96,6 +98,7 @@
 }
 
 :root[data-theme='sand'] {
+  color-scheme: light;
   --bg: #f6f0e6;
   --bg-subtle: #ede4d6;
   --surface: #fdfaf5;
@@ -721,8 +724,11 @@ textarea:focus-visible {
   font-family: var(--font-serif);
   font-size: clamp(26px, 4.6vw, 38px);
   font-weight: 400;
-  line-height: 1.18;
+  line-height: 1.24;
   letter-spacing: -0.015em;
+  overflow-y: visible;
+  max-height: none;
+  padding: 4px 8px;
 }
 
 .hero-reply.is-long {
@@ -1893,7 +1899,7 @@ textarea:focus-visible {
 .glide-toast {
   position: fixed;
   left: 50%;
-  bottom: max(92px, calc(env(safe-area-inset-bottom) + 84px));
+  bottom: max(96px, calc(env(safe-area-inset-bottom) + 88px));
   transform: translateX(-50%);
   z-index: 200;
   display: inline-flex;
@@ -1907,6 +1913,12 @@ textarea:focus-visible {
   font-weight: 600;
   box-shadow: var(--shadow-pill);
   animation: toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 768px) {
+  .glide-toast {
+    bottom: 112px;
+  }
 }
 
 .glide-toast.err {
