@@ -17,15 +17,42 @@ import { useSpeech } from './hooks/useSpeech.js';
 import { GlideApiClient, GlideApiException } from './services/glideApiClient.js';
 import {
   DEFAULT_BACKEND_URL,
+  DEFAULT_HISTORY_RETENTION,
   DEFAULT_THEME_ID,
+  HISTORY_RETENTION_OPTIONS,
   INITIAL_REPLY,
   INITIAL_VOICE_SETTINGS,
   MAX_HISTORY_ENTRIES,
   STORAGE_KEYS,
   THEMES,
   cleanServerUrl,
+  getRetentionOption,
+  pruneHistoryEntries,
   validateServerUrl,
 } from './utils/glideModels.js';
+
+function loadStoredRetention() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.historyRetention);
+    if (HISTORY_RETENTION_OPTIONS.some((opt) => opt.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return DEFAULT_HISTORY_RETENTION;
+}
+
+function loadStoredHistory(retentionId) {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.history);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return pruneHistoryEntries(parsed, retentionId);
+  } catch {
+    return [];
+  }
+}
 
 function loadStoredTheme() {
   try {
@@ -92,7 +119,10 @@ export default function App() {
   const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [busyTaskIds, setBusyTaskIds] = useState(() => new Set());
 
-  const [history, setHistory] = useState([]);
+  const [historyRetention, setHistoryRetention] = useState(loadStoredRetention);
+  const [history, setHistory] = useState(() =>
+    loadStoredHistory(loadStoredRetention())
+  );
   const entryCounterRef = useRef(0);
 
   const [typedPrompt, setTypedPrompt] = useState('');
@@ -211,18 +241,63 @@ export default function App() {
     showToast(`${next.label} theme`);
   }, [theme, showToast]);
 
-  const recordHistory = useCallback(({ kind, reply, prompt = null, meta = null }) => {
-    entryCounterRef.current += 1;
-    const entry = {
-      id: `entry_${entryCounterRef.current}`,
-      kind,
-      prompt,
-      reply,
-      meta,
-      timestamp: new Date(),
+  const recordHistory = useCallback(
+    ({ kind, reply, prompt = null, meta = null }) => {
+      entryCounterRef.current += 1;
+      const entry = {
+        id: `entry_${Date.now()}_${entryCounterRef.current}`,
+        kind,
+        prompt,
+        reply,
+        meta,
+        timestamp: new Date().toISOString(),
+      };
+      setHistory((prev) =>
+        pruneHistoryEntries([entry, ...prev], historyRetention).slice(
+          0,
+          MAX_HISTORY_ENTRIES
+        )
+      );
+    },
+    [historyRetention]
+  );
+
+  // Persist chat history whenever entries or retention change.
+  useEffect(() => {
+    try {
+      if (history.length === 0) {
+        window.localStorage.removeItem(STORAGE_KEYS.history);
+      } else {
+        window.localStorage.setItem(
+          STORAGE_KEYS.history,
+          JSON.stringify(history)
+        );
+      }
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
+  }, [history]);
+
+  // Periodically auto-delete expired chat messages (and on tab focus).
+  useEffect(() => {
+    const pruneNow = () => {
+      setHistory((prev) => {
+        const next = pruneHistoryEntries(prev, historyRetention);
+        return next.length === prev.length ? prev : next;
+      });
     };
-    setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ENTRIES));
-  }, []);
+
+    pruneNow();
+    const intervalId = setInterval(pruneNow, 60000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pruneNow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [historyRetention]);
 
   const setReplyState = useCallback(
     (message, { status = 'Ready', prompt = null, provider = null, kind = null } = {}) => {
@@ -782,10 +857,16 @@ export default function App() {
     await sendAssistQuery(cleaned, 'text');
   }
 
-  function handleSaveSettings(newUrl, newVoice) {
+  function handleSaveSettings(newUrl, newVoice, newRetention) {
     const urlChanged = newUrl !== backendUrl;
+    const retentionChanged = newRetention && newRetention !== historyRetention;
     setBackendUrl(newUrl);
     setVoiceSettings(newVoice);
+
+    if (retentionChanged) {
+      setHistoryRetention(newRetention);
+      setHistory((prev) => pruneHistoryEntries(prev, newRetention));
+    }
 
     try {
       window.localStorage.setItem(STORAGE_KEYS.backendUrl, newUrl);
@@ -793,6 +874,12 @@ export default function App() {
         STORAGE_KEYS.voiceSettings,
         JSON.stringify(newVoice)
       );
+      if (newRetention) {
+        window.localStorage.setItem(
+          STORAGE_KEYS.historyRetention,
+          newRetention
+        );
+      }
     } catch {
       // Ignore storage errors.
     }
@@ -803,7 +890,16 @@ export default function App() {
       setLastHealth(null);
     }
 
-    showToast('Settings saved.');
+    if (retentionChanged) {
+      const opt = getRetentionOption(newRetention);
+      showToast(
+        opt.ms == null
+          ? 'Settings saved. History kept until cleared.'
+          : `Settings saved. History kept for ${opt.label}.`
+      );
+    } else {
+      showToast('Settings saved.');
+    }
     speech.speak('Settings saved. Checking connection.', {
       force: true,
       rateOverride: newVoice.speechRateMultiplier,
@@ -1040,10 +1136,20 @@ export default function App() {
           <div className="page-canvas" key="history">
             <ActivityTabPanel
               entries={history}
+              retentionId={historyRetention}
+              onOpenSettings={() => {
+                stopLiveMode();
+                setSettingsOpen(true);
+              }}
               onSpeak={(text) => speech.speak(text, { force: true })}
               onCopy={(text) => handleCopyText(text)}
               onClear={() => {
                 setHistory([]);
+                try {
+                  window.localStorage.removeItem(STORAGE_KEYS.history);
+                } catch {
+                  // Ignore storage errors.
+                }
                 showToast('History cleared.');
               }}
             />
@@ -1149,6 +1255,7 @@ export default function App() {
         initialUrl={backendUrl}
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
+        initialHistoryRetention={historyRetention}
         initialHealth={lastHealth}
         theme={theme}
         onThemeChange={(newTheme) => {

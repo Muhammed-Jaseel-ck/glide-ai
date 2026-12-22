@@ -2,13 +2,58 @@ export const DEFAULT_BACKEND_URL = (
   import.meta.env?.VITE_BACKEND_URL || 'https://glide-ai-backend.onrender.com'
 ).replace(/\/+$/, '');
 
-export const MAX_HISTORY_ENTRIES = 30;
+export const MAX_HISTORY_ENTRIES = 50;
 export const DESKTOP_BREAKPOINT = 880;
 export const STORAGE_KEYS = {
   backendUrl: 'glide_ai_backend_url',
   voiceSettings: 'glide_ai_voice_settings',
   theme: 'glide_ai_theme',
+  history: 'glide_ai_history',
+  historyRetention: 'glide_ai_history_retention',
 };
+
+export const HISTORY_RETENTION_OPTIONS = [
+  { id: '1h', label: '1 hour', ms: 60 * 60 * 1000 },
+  { id: '24h', label: '24 hours', ms: 24 * 60 * 60 * 1000 },
+  { id: '7d', label: '7 days', ms: 7 * 24 * 60 * 60 * 1000 },
+  { id: '30d', label: '30 days', ms: 30 * 24 * 60 * 60 * 1000 },
+  { id: 'never', label: 'Never', ms: null },
+];
+
+export const DEFAULT_HISTORY_RETENTION = '24h';
+
+export function getRetentionOption(retentionId) {
+  return (
+    HISTORY_RETENTION_OPTIONS.find((opt) => opt.id === retentionId) ||
+    HISTORY_RETENTION_OPTIONS.find((opt) => opt.id === DEFAULT_HISTORY_RETENTION)
+  );
+}
+
+export function pruneHistoryEntries(entries, retentionId, nowMs = Date.now()) {
+  if (!Array.isArray(entries)) return [];
+  const option = getRetentionOption(retentionId);
+  const cutoff = option.ms == null ? null : nowMs - option.ms;
+
+  return entries
+    .filter((entry) => {
+      if (!entry || typeof entry !== 'object' || typeof entry.reply !== 'string') {
+        return false;
+      }
+      const ts = new Date(entry.timestamp).getTime();
+      if (!Number.isFinite(ts)) return false;
+      if (cutoff !== null && ts < cutoff) return false;
+      return true;
+    })
+    .map((entry) => ({
+      id: String(entry.id ?? `entry_${Date.now()}_${Math.random()}`),
+      kind: typeof entry.kind === 'string' ? entry.kind : 'system',
+      prompt: typeof entry.prompt === 'string' ? entry.prompt : null,
+      reply: entry.reply,
+      meta: typeof entry.meta === 'string' ? entry.meta : null,
+      timestamp: new Date(entry.timestamp).toISOString(),
+    }))
+    .slice(0, MAX_HISTORY_ENTRIES);
+}
 
 export const THEMES = [
   {
@@ -156,11 +201,21 @@ export function friendlyProvider(raw) {
   return raw;
 }
 
-export function formatEntryTime(timestamp) {
+export function formatEntryTime(timestamp, now = new Date()) {
   const dt = timestamp instanceof Date ? timestamp : new Date(timestamp);
+  if (!Number.isFinite(dt.getTime())) return '';
   const hh = String(dt.getHours()).padStart(2, '0');
   const mm = String(dt.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const dayLabel = dt.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+  return `${dayLabel} · ${hh}:${mm}`;
 }
 
 export function describeConversationKind(kind) {

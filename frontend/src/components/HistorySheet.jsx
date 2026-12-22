@@ -2,9 +2,23 @@ import { Copy, History, Volume2 } from 'lucide-react';
 import {
   describeConversationKind,
   formatEntryTime,
+  getRetentionOption,
 } from '../utils/glideModels.js';
 
-export function ActivityTabPanel({ entries, onSpeak, onCopy, onClear }) {
+export function ActivityTabPanel({
+  entries,
+  retentionId,
+  onOpenSettings,
+  onSpeak,
+  onCopy,
+  onClear,
+}) {
+  const retention = getRetentionOption(retentionId);
+  const retentionText =
+    retention.ms == null
+      ? 'Saved on this device until cleared'
+      : `Auto-deletes after ${retention.label} · Saved on this device`;
+
   return (
     <section aria-label="History">
       <div className="page-header">
@@ -20,6 +34,22 @@ export function ActivityTabPanel({ entries, onSpeak, onCopy, onClear }) {
           >
             Clear
           </button>
+        )}
+      </div>
+
+      <div className="history-retention-note">
+        <span>{retentionText}</span>
+        {onOpenSettings && (
+          <>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="inline-link-btn"
+              onClick={onOpenSettings}
+            >
+              Change
+            </button>
+          </>
         )}
       </div>
 

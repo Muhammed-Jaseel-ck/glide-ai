@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Volume2, Wifi, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { GlideApiClient } from '../services/glideApiClient.js';
 import {
+  HISTORY_RETENTION_OPTIONS,
   THEMES,
   cleanServerUrl,
   validateServerUrl,
@@ -12,6 +13,7 @@ export function SettingsDialog({
   initialUrl,
   defaultUrl,
   initialVoiceSettings,
+  initialHistoryRetention,
   initialHealth,
   theme,
   onThemeChange,
@@ -22,6 +24,9 @@ export function SettingsDialog({
 }) {
   const [url, setUrl] = useState(initialUrl);
   const [voiceSettings, setVoiceSettings] = useState(initialVoiceSettings);
+  const [historyRetention, setHistoryRetention] = useState(
+    initialHistoryRetention
+  );
   const [health, setHealth] = useState(initialHealth);
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState(null);
@@ -31,11 +36,18 @@ export function SettingsDialog({
     if (!open) return;
     setUrl(initialUrl);
     setVoiceSettings(initialVoiceSettings);
+    setHistoryRetention(initialHistoryRetention);
     setHealth(initialHealth);
     setTesting(false);
     setTestError(null);
     setUrlError(null);
-  }, [open, initialUrl, initialVoiceSettings, initialHealth]);
+  }, [
+    open,
+    initialUrl,
+    initialVoiceSettings,
+    initialHistoryRetention,
+    initialHealth,
+  ]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -86,7 +98,7 @@ export function SettingsDialog({
     }
     const cleaned = cleanServerUrl(url);
     onClose();
-    onSave(cleaned, voiceSettings);
+    onSave(cleaned, voiceSettings, historyRetention);
   }
 
   return (
@@ -288,6 +300,30 @@ export function SettingsDialog({
           />
           Preview Voice
         </button>
+
+        <hr className="modal-divider" />
+
+        <h3 className="section-label">Chat History Storage</h3>
+        <label
+          htmlFor="history-retention-select"
+          className="switch-sub"
+          style={{ display: 'block', marginBottom: 8 }}
+        >
+          Keep chat history saved in this browser and auto-delete after:
+        </label>
+        <select
+          id="history-retention-select"
+          name="historyRetention"
+          className="field-select"
+          value={historyRetention}
+          onChange={(e) => setHistoryRetention(e.target.value)}
+        >
+          {HISTORY_RETENTION_OPTIONS.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.ms == null ? 'Never auto-delete' : opt.label}
+            </option>
+          ))}
+        </select>
 
         <div className="shortcuts-note">
           Esc — Stop speaking &amp; cancel mic
