@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal, Optional, TypeVar
 
 import docx
+import httpx
 import pymupdf
 from dotenv import dotenv_values, load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -55,6 +56,9 @@ MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_TASK_TITLE_LENGTH = 200
 
 _state_lock = threading.RLock()
+_gemini_clients: dict[str, genai.Client] = {}
+_groq_clients: dict[str, Groq] = {}
+_deepseek_http_client = httpx.Client(timeout=10.0)
 
 active_document: dict[str, Optional[str]] = {
     "name": None,
@@ -413,14 +417,67 @@ def _safe_gemini_text(response) -> str:
         return ""
 
 
+def _get_groq_client(groq_key: str) -> Groq:
+    with _state_lock:
+        client = _groq_clients.get(groq_key)
+        if client is None:
+            client = Groq(api_key=groq_key, timeout=8.0, max_retries=0)
+            _groq_clients[groq_key] = client
+        return client
+
+
+def _get_gemini_client(gemini_key: str) -> genai.Client:
+    with _state_lock:
+        client = _gemini_clients.get(gemini_key)
+        if client is None:
+            client = genai.Client(
+                api_key=gemini_key,
+                http_options=types.HttpOptions(
+                    timeout=10000,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
+            _gemini_clients[gemini_key] = client
+        return client
+
+
+def _fast_thinking_config(model_name: str) -> Optional[types.ThinkingConfig]:
+    name = model_name.lower()
+    if "gemini-3" in name:
+        return types.ThinkingConfig(thinking_level="minimal")
+    if "gemini-2.5" in name:
+        return types.ThinkingConfig(thinking_budget=0)
+    return None
+
+
+def _is_non_retryable_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "timeout",
+            "timed out",
+            "401",
+            "402",
+            "403",
+            "429",
+            "quota",
+            "insufficient balance",
+            "unauthorized",
+            "api key",
+        )
+    )
+
+
 def _call_groq_json(
     system_prompt: str,
     user_prompt: str,
     groq_key: str,
     parser,
     temperature: float = 0.3,
+    max_tokens: int = 240,
 ):
-    client = Groq(api_key=groq_key)
+    client = _get_groq_client(groq_key)
     completion = client.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -429,6 +486,7 @@ def _call_groq_json(
         ],
         response_format={"type": "json_object"},
         temperature=temperature,
+        max_tokens=max_tokens,
     )
     content = completion.choices[0].message.content or ""
     return parser(content)
@@ -446,26 +504,43 @@ def _generate_gemini_content(
     gemini_key: str,
     contents,
     config: types.GenerateContentConfig,
+    *,
+    fast_thinking: bool = False,
 ):
-    client = genai.Client(
-        api_key=gemini_key,
-        http_options=types.HttpOptions(
-            timeout=15000,
-            retry_options=types.HttpRetryOptions(attempts=1),
-        ),
-    )
+    client = _get_gemini_client(gemini_key)
     last_exc: Optional[Exception] = None
     for model_name in _candidate_gemini_models():
+        attempt_cfg = config
+        if fast_thinking and config.thinking_config is None:
+            tc = _fast_thinking_config(model_name)
+            if tc is not None:
+                attempt_cfg = config.model_copy(update={"thinking_config": tc})
         try:
             response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=config,
+                config=attempt_cfg,
             )
             return response, model_name
         except Exception as exc:
+            msg = str(exc).lower()
+            if (
+                attempt_cfg is not config
+                and ("thinking" in msg or "invalid argument" in msg or "400" in msg)
+            ):
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    return response, model_name
+                except Exception as retry_exc:
+                    exc = retry_exc
             logger.warning("Gemini model %s failed: %s", model_name, exc)
             last_exc = exc
+            if _is_non_retryable_error(exc) and ("401" in msg or "403" in msg or "api key" in msg):
+                break
     raise last_exc or RuntimeError("All Gemini fallback models failed.")
 
 
@@ -476,6 +551,8 @@ def _call_gemini_json(
     schema_cls: type[ModelT],
     parser,
     temperature: float = 0.3,
+    max_output_tokens: int = 1200,
+    fast_thinking: bool = True,
 ):
     response, _ = _generate_gemini_content(
         gemini_key=gemini_key,
@@ -485,7 +562,9 @@ def _call_gemini_json(
             response_mime_type="application/json",
             response_schema=schema_cls,
             temperature=temperature,
+            max_output_tokens=max_output_tokens,
         ),
+        fast_thinking=fast_thinking,
     )
     return parser(_safe_gemini_text(response))
 
@@ -494,7 +573,12 @@ def _call_groq_assist(
     system_prompt: str, user_prompt: str, groq_key: str
 ) -> AssistModelOutput:
     return _call_groq_json(
-        system_prompt, user_prompt, groq_key, _parse_assist_output, temperature=0.4
+        system_prompt,
+        user_prompt,
+        groq_key,
+        _parse_assist_output,
+        temperature=0.4,
+        max_tokens=220,
     )
 
 
@@ -510,46 +594,40 @@ def _call_gemini_assist(
     system_prompt: str, user_prompt: str, gemini_key: str
 ) -> AssistModelOutput:
     try:
-        return _call_gemini_json(
-            system_prompt,
+        # Use JSON mode directly (skips slow schema rejections and cuts round trips).
+        response, _ = _generate_gemini_content(
+            gemini_key=gemini_key,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                response_mime_type="application/json",
+                temperature=0.4,
+                max_output_tokens=220,
+            ),
+            fast_thinking=True,
+        )
+        return _parse_assist_output(_safe_gemini_text(response))
+    except Exception as json_exc:
+        if _is_non_retryable_error(json_exc):
+            raise
+        logger.warning(
+            "Gemini JSON assist failed (%s); retrying plain spoken text.",
+            json_exc,
+        )
+        raw_plain = _call_gemini_text(
+            _PLAIN_ASSIST_SYSTEM_PROMPT,
             user_prompt,
             gemini_key,
-            AssistModelOutput,
-            _parse_assist_output,
-            temperature=0.5,
+            max_output_tokens=180,
         )
-    except Exception as schema_exc:
-        logger.warning(
-            "Gemini schema assist failed (%s); retrying JSON mode without schema.",
-            schema_exc,
-        )
+        # Defensive unwrap in case the model still emits a JSON object.
         try:
-            response, _ = _generate_gemini_content(
-                gemini_key=gemini_key,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    response_mime_type="application/json",
-                    temperature=0.5,
-                ),
-            )
-            return _parse_assist_output(_safe_gemini_text(response))
-        except Exception as json_exc:
-            logger.warning(
-                "Gemini JSON assist failed (%s); retrying plain spoken text.",
-                json_exc,
-            )
-            raw_plain = _call_gemini_text(
-                _PLAIN_ASSIST_SYSTEM_PROMPT, user_prompt, gemini_key
-            )
-            # Defensive unwrap in case the model still emits a JSON object.
-            try:
-                return _parse_assist_output(raw_plain)
-            except Exception:
-                cleaned = clean_for_speech(raw_plain)
-                if not cleaned or cleaned.startswith("{"):
-                    raise json_exc
-                return AssistModelOutput(reply=cleaned, intent="none")
+            return _parse_assist_output(raw_plain)
+        except Exception:
+            cleaned = clean_for_speech(raw_plain)
+            if not cleaned or cleaned.startswith("{"):
+                raise json_exc
+            return AssistModelOutput(reply=cleaned, intent="none")
 
 
 def _call_groq_code_help(
@@ -561,6 +639,7 @@ def _call_groq_code_help(
         groq_key,
         _parse_code_help_output,
         temperature=0.2,
+        max_tokens=1400,
     )
 
 
@@ -574,6 +653,8 @@ def _call_gemini_code_help(
         CodeHelpModelOutput,
         _parse_code_help_output,
         temperature=0.2,
+        max_output_tokens=1400,
+        fast_thinking=True,
     )
 
 
@@ -584,6 +665,8 @@ def _call_deepseek_raw(
     *,
     json_mode: bool = False,
     temperature: float = 0.4,
+    max_tokens: int = 240,
+    disable_thinking: bool = True,
 ) -> str:
     payload: dict = {
         "model": DEEPSEEK_MODEL,
@@ -592,27 +675,39 @@ def _call_deepseek_raw(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": temperature,
+        "max_tokens": max_tokens,
         "stream": False,
     }
+    if disable_thinking:
+        payload["thinking"] = {"type": "disabled"}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
-    req = urllib.request.Request(
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {deepseek_key}",
+    }
+    resp = _deepseek_http_client.post(
         f"{DEEPSEEK_BASE_URL}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {deepseek_key}",
-        },
-        method="POST",
+        json=payload,
+        headers=headers,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:240]
-        raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+    if (
+        resp.status_code == 400
+        and disable_thinking
+        and "thinking" in resp.text.lower()
+    ):
+        payload.pop("thinking", None)
+        resp = _deepseek_http_client.post(
+            f"{DEEPSEEK_BASE_URL}/chat/completions",
+            json=payload,
+            headers=headers,
+        )
 
+    if resp.status_code >= 400:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
+
+    data = resp.json()
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError("DeepSeek returned no choices.")
@@ -621,7 +716,11 @@ def _call_deepseek_raw(
 
 
 def _call_deepseek_text(
-    system_prompt: str, user_prompt: str, deepseek_key: str
+    system_prompt: str,
+    user_prompt: str,
+    deepseek_key: str,
+    *,
+    max_tokens: int = 220,
 ) -> str:
     return clean_for_speech(
         _call_deepseek_raw(
@@ -630,6 +729,7 @@ def _call_deepseek_text(
             deepseek_key,
             json_mode=False,
             temperature=0.3,
+            max_tokens=max_tokens,
         )
     )
 
@@ -643,10 +743,13 @@ def _call_deepseek_assist(
             user_prompt,
             deepseek_key,
             json_mode=True,
-            temperature=0.5,
+            temperature=0.4,
+            max_tokens=220,
         )
         return _parse_assist_output(raw)
     except Exception as json_exc:
+        if _is_non_retryable_error(json_exc):
+            raise
         logger.warning(
             "DeepSeek JSON assist failed (%s); retrying plain spoken text.",
             json_exc,
@@ -656,7 +759,8 @@ def _call_deepseek_assist(
             user_prompt,
             deepseek_key,
             json_mode=False,
-            temperature=0.5,
+            temperature=0.4,
+            max_tokens=180,
         )
         try:
             return _parse_assist_output(raw_plain)
@@ -676,6 +780,7 @@ def _call_deepseek_code_help(
         deepseek_key,
         json_mode=True,
         temperature=0.2,
+        max_tokens=1400,
     )
     return _parse_code_help_output(raw)
 
@@ -759,8 +864,10 @@ def _run_with_fallback(
     )
 
 
-def _call_groq_text(system_prompt: str, user_prompt: str, groq_key: str) -> str:
-    client = Groq(api_key=groq_key)
+def _call_groq_text(
+    system_prompt: str, user_prompt: str, groq_key: str, *, max_tokens: int = 240
+) -> str:
+    client = _get_groq_client(groq_key)
     completion = client.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -768,18 +875,27 @@ def _call_groq_text(system_prompt: str, user_prompt: str, groq_key: str) -> str:
             {"role": "user", "content": user_prompt},
         ],
         temperature=0.3,
+        max_tokens=max_tokens,
     )
     return clean_for_speech(completion.choices[0].message.content or "")
 
 
-def _call_gemini_text(system_prompt: str, user_prompt: str, gemini_key: str) -> str:
+def _call_gemini_text(
+    system_prompt: str,
+    user_prompt: str,
+    gemini_key: str,
+    *,
+    max_output_tokens: int = 240,
+) -> str:
     response, _ = _generate_gemini_content(
         gemini_key=gemini_key,
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=0.3,
+            max_output_tokens=max_output_tokens,
         ),
+        fast_thinking=True,
     )
     return clean_for_speech(_safe_gemini_text(response))
 
@@ -1412,6 +1528,7 @@ async def analyze_vision(
                 types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
             ],
             config=types.GenerateContentConfig(temperature=0.2),
+            fast_thinking=True,
         )
     except Exception as exc:
         raise HTTPException(

@@ -182,12 +182,16 @@ export function useSpeech(voiceSettings) {
       if (!cleaned) return false;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
 
+      const synth = window.speechSynthesis;
+      const hadActiveSpeech = synth.speaking || synth.pending;
       stopSpeaking();
       const generation = speakGenRef.current;
 
-      // Short delay after cancel() prevents Web Speech API interruption errors.
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      if (generation !== speakGenRef.current) return false;
+      // Only delay after cancel() when actively interrupting speech to prevent Web Speech errors.
+      if (hadActiveSpeech) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        if (generation !== speakGenRef.current) return false;
+      }
 
       return new Promise((resolve) => {
         speakResolveRef.current = resolve;
@@ -317,7 +321,7 @@ export function useSpeech(voiceSettings) {
   }, [finalizeSession]);
 
   const startListening = useCallback(
-    ({ onResult, onFinal, onEnd, onError, pauseMs = 2200, maxListenMs = 30000 } = {}) => {
+    ({ onResult, onFinal, onEnd, onError, pauseMs = 1050, maxListenMs = 30000 } = {}) => {
       const SpeechRecognition = getSpeechRecognitionCtor();
       if (!SpeechRecognition) {
         return false;

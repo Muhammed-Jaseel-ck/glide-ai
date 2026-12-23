@@ -168,12 +168,11 @@ class GlideBackendTests(unittest.TestCase):
     def test_gemini_assist_plain_fallback_uses_non_json_prompt(self) -> None:
         seen_prompts: list[str] = []
 
-        def fake_text(sys_prompt: str, _usr_prompt: str, _key: str) -> str:
+        def fake_text(sys_prompt: str, _usr_prompt: str, _key: str, **_kwargs) -> str:
             seen_prompts.append(sys_prompt)
             return "Hello there, how can I help you today?"
 
         with (
-            patch.object(glide_main, "_call_gemini_json", side_effect=RuntimeError("schema err")),
             patch.object(glide_main, "_generate_gemini_content", side_effect=RuntimeError("json err")),
             patch.object(glide_main, "_call_gemini_text", side_effect=fake_text),
         ):

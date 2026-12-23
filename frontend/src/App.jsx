@@ -369,7 +369,14 @@ export default function App() {
 
   useEffect(() => {
     loadInitialState();
-  }, [loadInitialState]);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchHealth();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadInitialState, fetchHealth]);
 
   const handleUniversalStop = useCallback(() => {
     clearLiveResumeTimer();
@@ -426,7 +433,7 @@ export default function App() {
             reply: confirmed.reply,
             meta: result.provider,
           });
-          if (confirmed.tasksChanged) await fetchTasks();
+          if (confirmed.tasksChanged) fetchTasks();
           await speech.speak(confirmed.reply, {
             force: kind === 'voice' || liveModeRef.current,
           });
@@ -439,14 +446,14 @@ export default function App() {
             reply: result.reply,
             meta: result.provider,
           });
-          if (result.tasksChanged) await fetchTasks();
+          if (result.tasksChanged) fetchTasks();
           await speech.speak(result.reply, {
             force: kind === 'voice' || liveModeRef.current,
           });
         }
         if (liveModeRef.current) {
           liveSilenceCountRef.current = 0;
-          scheduleLiveResume(280);
+          scheduleLiveResume(180);
         }
       } catch (err) {
         if (err instanceof GlideApiException && err.isNetwork) {
@@ -777,7 +784,7 @@ export default function App() {
     setMainMicActive(true);
 
     const started = speech.startListening({
-      pauseMs: 1600,
+      pauseMs: 850,
       maxListenMs: 30000,
       onFinal: (transcript) => {
         setMainMicActive(false);
