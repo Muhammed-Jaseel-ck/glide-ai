@@ -16,7 +16,7 @@ import docx
 import httpx
 import pymupdf
 from dotenv import dotenv_values, load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
@@ -60,7 +60,8 @@ _gemini_clients: dict[str, genai.Client] = {}
 _groq_clients: dict[str, Groq] = {}
 _deepseek_http_client = httpx.Client(timeout=10.0)
 _gemini_model_cooldown_until: dict[str, float] = {}
-_gemini_thinking_unsupported: set[str] = set()
+# gemini-3.8-flash currently rejects thinking_level="minimal" with HTTP 400 on v1.
+_gemini_thinking_unsupported: set[str] = {"gemini-3.8-flash"}
 _provider_cooldown_until: dict[str, float] = {}
 
 active_document: dict[str, Optional[str]] = {
@@ -560,18 +561,28 @@ def _match_quick_device_action(
         r"^(?:play|search youtube for|youtube search|open youtube and search(?: for)?)\s+(.+?)(?:\s+on\s+youtube)?$",
         lowered,
     )
-    if yt_search and ("youtube" in lowered or lowered.startswith("play ")):
+    if yt_search and (
+        "youtube" in lowered
+        or re.search(r"\b(?:song|songs|music|video|videos|track|playlist)\b", lowered)
+    ):
         q = yt_search.group(1).strip()
         if q:
             return _pack("open_youtube", q, f"Opening YouTube for {q}.", f"{q} എന്നതിനായി യൂട്യൂബ് തുറക്കുന്നു.")
     if re.search(r"^(?:open|launch|go to)\s+youtube$|^youtube$|യൂട്യൂബ്\s*തുറക്കൂ", lowered):
         return _pack("open_youtube", None, "Opening YouTube.", "യൂട്യൂബ് തുറക്കുന്നു.")
 
+    show_maps = re.match(
+        r"^show\s+(.+?)\s+on\s+(?:google\s+)?maps$", lowered
+    )
+    if show_maps:
+        q = show_maps.group(1).strip()
+        if q:
+            return _pack("open_maps", q, f"Opening Google Maps for {q}.", f"{q} എന്നതിനായി ഗൂഗിൾ മാപ്സ് തുറക്കുന്നു.")
     maps_q = re.match(
-        r"^(?:open maps(?: for| to)?|navigate to|directions to|show .+ on maps)\s+(.+)$",
+        r"^(?:open maps(?: for| to)?|navigate to|directions to)\s+(.+)$",
         lowered,
     )
-    if maps_q and not lowered.startswith("show "):
+    if maps_q:
         q = maps_q.group(1).strip()
         return _pack("open_maps", q, f"Opening Google Maps for {q}.", f"{q} എന്നതിനായി ഗൂഗിൾ മാപ്സ് തുറക്കുന്നു.")
     if re.search(r"^(?:open|launch)\s+(?:google\s+)?maps$|മാപ്സ്\s*തുറക്കൂ", lowered):
@@ -847,7 +858,15 @@ def _generate_gemini_content(
                     model_name,
                     _parse_retry_delay_seconds(msg, 120.0),
                 )
-            elif "503" in msg or "unavailable" in msg or "high demand" in msg:
+            elif (
+                "503" in msg
+                or "504" in msg
+                or "unavailable" in msg
+                or "high demand" in msg
+                or "deadline_exceeded" in msg
+                or "timeout" in msg
+                or "timed out" in msg
+            ):
                 _set_cooldown(_gemini_model_cooldown_until, model_name, 30.0)
             if "401" in msg or "403" in msg or "api key" in msg:
                 break
@@ -1311,7 +1330,12 @@ def summarize_document_for_speech(
         "deepseek": ["deepseek", "gemini", "groq"],
         "groq": ["groq", "gemini", "deepseek"],
     }
-    for name in order_map[pref]:
+    order = order_map[pref]
+    ready_order = [
+        n for n in order if not _is_cooled_down(_provider_cooldown_until, n)
+    ]
+    cooled_order = [n for n in order if _is_cooled_down(_provider_cooldown_until, n)]
+    for name in ready_order + cooled_order:
         key, fn = providers[name]
         if not key:
             continue
@@ -1320,6 +1344,9 @@ def summarize_document_for_speech(
             if summary:
                 return summary
         except Exception as exc:
+            cooldown_s = _provider_cooldown_seconds(exc)
+            if cooldown_s > 0:
+                _set_cooldown(_provider_cooldown_until, name, cooldown_s)
             logger.warning("%s document summary failed: %s", name, exc)
 
     word_count = len(text.split())
@@ -1558,7 +1585,7 @@ app.add_middleware(
 )
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def root() -> dict:
     return {
         "status": "ok",
@@ -1567,7 +1594,12 @@ def root() -> dict:
     }
 
 
-@app.get("/health")
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(status_code=204)
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health_check() -> dict:
     doc_name, doc_text = _get_active_document_snapshot()
     pending = _get_pending_action()

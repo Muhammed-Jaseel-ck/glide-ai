@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Volume2, Wifi, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GlideApiClient } from '../services/glideApiClient.js';
 import {
   AI_PROVIDER_OPTIONS,
@@ -39,9 +39,13 @@ export function SettingsDialog({
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState(null);
   const [urlError, setUrlError] = useState(null);
+  const prevOpenRef = useRef(false);
 
+  // Initialize form draft only when opening so background health refreshes never overwrite unsaved edits.
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
     setUrl(initialUrl);
     setVoiceSettings(initialVoiceSettings);
     setAiProvider(initialAiProvider);
@@ -58,6 +62,12 @@ export function SettingsDialog({
     initialHistoryRetention,
     initialHealth,
   ]);
+
+  useEffect(() => {
+    if (open && initialHealth) {
+      setHealth(initialHealth);
+    }
+  }, [open, initialHealth]);
 
   useEffect(() => {
     if (!open) return undefined;

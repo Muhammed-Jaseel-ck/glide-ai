@@ -1054,7 +1054,9 @@ export default function App() {
         }
         setStatusLabel('Listening');
         setMainMicActive(true);
-        setTimeout(() => {
+        clearWakeResumeTimer();
+        wakeResumeTimerRef.current = setTimeout(() => {
+          wakeResumeTimerRef.current = null;
           if (!wakeArmedRef.current && !liveModeRef.current) return;
           const ok = speech.startListening({
             pauseMs: 950,
@@ -1093,7 +1095,7 @@ export default function App() {
       },
     });
     return started;
-  }, [disarmWakeWord, scheduleWakeResume, showToast, speech]);
+  }, [clearWakeResumeTimer, disarmWakeWord, scheduleWakeResume, showToast, speech]);
 
   startWakeListenRef.current = startWakeListen;
 
@@ -1530,6 +1532,8 @@ export default function App() {
               onScene={() => handleOpenVision('scene')}
               onReadText={() => handleOpenVision('ocr')}
               onCodeHelp={() => {
+                clearWakeResumeTimer();
+                speech.stopWakeWordListening();
                 stopLiveMode();
                 setCodeHelpOpen(true);
               }}

@@ -300,6 +300,18 @@ class GlideBackendTests(unittest.TestCase):
         built_tel = glide_main._build_client_action("open_dialer", "123;rm -rf /")
         self.assertEqual(built_tel["url"], "tel:123")
 
+        # "show <place> on maps" works and bare "play a game" does not hijack to YouTube
+        show_maps = glide_main._match_quick_device_action("show Kozhikode on maps", is_ml=False)
+        self.assertIsNotNone(show_maps)
+        self.assertEqual(show_maps[1]["type"], "open_maps")
+        self.assertIn("query=kozhikode", show_maps[1]["url"].lower())
+        self.assertIsNone(glide_main._match_quick_device_action("play a game with me", is_ml=False))
+
+        # HEAD probes and favicon.ico return clean non-error statuses
+        self.assertEqual(self.client.head("/").status_code, 200)
+        self.assertEqual(self.client.head("/health").status_code, 200)
+        self.assertEqual(self.client.get("/favicon.ico").status_code, 204)
+
         # Unknown/unsafe LLM actions are strictly rejected
         parsed_unsafe = glide_main._parse_assist_output(
             '{"reply":"Trying","intent":"device_action","action":"run_shell","target_text":"whoami"}'

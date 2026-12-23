@@ -37,6 +37,8 @@ export function LiveCameraModal({
   isSpeakingRef.current = isSpeaking;
   const onCaptureRef = useRef(onCapture);
   onCaptureRef.current = onCapture;
+  const onSpeakRef = useRef(onSpeak);
+  onSpeakRef.current = onSpeak;
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
@@ -71,7 +73,7 @@ export function LiveCameraModal({
         const msg =
           'Live camera is not supported in this browser. Choose a photo from your files instead.';
         setCameraError(msg);
-        onSpeak?.(msg);
+        onSpeakRef.current?.(msg);
         return;
       }
 
@@ -101,10 +103,10 @@ export function LiveCameraModal({
             ? 'No camera was found on this device. Choose a photo from your files instead.'
             : 'Unable to start live camera. Choose a photo from your files instead.';
         setCameraError(msg);
-        onSpeak?.(msg);
+        onSpeakRef.current?.(msg);
       }
     },
-    [onSpeak, stopStream]
+    [stopStream]
   );
 
   useEffect(() => {
