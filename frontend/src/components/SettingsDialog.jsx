@@ -4,8 +4,6 @@ import {
   AI_PROVIDER_OPTIONS,
   HISTORY_RETENTION_OPTIONS,
   THEMES,
-  VOICE_LANGUAGE_OPTIONS,
-  normalizeVoiceLanguage,
 } from '../utils/glideModels.js';
 
 export function SettingsDialog({
@@ -181,36 +179,8 @@ export function SettingsDialog({
         <hr className="modal-divider" />
 
         <h3 className="section-label">Voice</h3>
-        <div
-          className="lang-grid"
-          role="group"
-          aria-label="Voice language"
-        >
-          {VOICE_LANGUAGE_OPTIONS.map((opt) => {
-            const selected =
-              normalizeVoiceLanguage(voiceSettings.language) === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className={`theme-card${selected ? ' selected' : ''}`}
-                aria-pressed={selected}
-                aria-label={`${opt.subtitle}`}
-                onClick={() =>
-                  setVoiceSettings((prev) => ({
-                    ...prev,
-                    language: opt.id,
-                    voiceName: '',
-                  }))
-                }
-              >
-                <span className="model-card-top">
-                  <span>{opt.label}</span>
-                </span>
-                <span className="model-card-sub">{opt.subtitle}</span>
-              </button>
-            );
-          })}
+        <div className="switch-sub" style={{ marginBottom: 12 }}>
+          Language switches automatically between English and Malayalam based on what you speak.
         </div>
 
         <label htmlFor="auto-speak-toggle" className="switch-row">
@@ -282,13 +252,9 @@ export function SettingsDialog({
             }))
           }
         >
-          <option value="">
-            {normalizeVoiceLanguage(voiceSettings.language) === 'ml-IN'
-              ? 'Auto (Malayalam system voice)'
-              : 'Auto (clearest natural voice)'}
-          </option>
+          <option value="">Auto (clearest natural voice)</option>
           {(getVoicesForLanguage
-            ? getVoicesForLanguage(voiceSettings.language)
+            ? getVoicesForLanguage('en-US')
             : []
           ).map((voice) => (
             <option key={`${voice.name}-${voice.lang}`} value={voice.name}>
@@ -296,15 +262,6 @@ export function SettingsDialog({
             </option>
           ))}
         </select>
-        {normalizeVoiceLanguage(voiceSettings.language) === 'ml-IN' &&
-          getVoicesForLanguage &&
-          getVoicesForLanguage('ml-IN').length === 0 && (
-            <div className="voice-hint">
-              No local Malayalam voice detected in this browser. Malayalam replies
-              and speech input still work; for spoken Malayalam audio, try Chrome
-              on Android or Microsoft Edge (Midhun / Sobhana voices).
-            </div>
-          )}
 
         <div className="rate-row">
           <label htmlFor="speech-rate-slider" className="switch-title">

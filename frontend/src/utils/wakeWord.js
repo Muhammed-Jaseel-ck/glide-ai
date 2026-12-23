@@ -3,7 +3,7 @@ const WAKE_PATTERNS = [
   /(?:^|\b)(?:hey|hi|ok|okay|hello)\s+(?:glide|glyde|glid|clyde|glad)\s*(?:a\s*\.?\s*i\.?|ay\s*i)?(?:\b|$)/i,
   /(?:^|\b)(?:glide|glyde)\s+a\s*\.?\s*i\.?(?:\b|$)/i,
   // Malayalam wake phrases (put longer variants first; avoid `?` after virama/combining marks).
-  /(?:ഹേയ്|ഹേ|ഹലോ)\s*ഗ്ലൈഡ്(?:\s*എ\s*\.?\s*ഐ\.?)?/i,
+  /(?:ഹേയ്|ഹേ|ഹെ|ഹലോ)\s*ഗ്ലൈഡ്(?:\s*എ\s*\.?\s*ഐ\.?)?/i,
   /ഗ്ലൈഡ്\s*എ\s*\.?\s*ഐ\.?/i,
 ];
 

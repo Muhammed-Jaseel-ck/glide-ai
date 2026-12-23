@@ -107,7 +107,7 @@ function loadStoredVoiceSettings() {
           ? Math.min(1.5, Math.max(0.6, rate))
           : 1.0,
         voiceName: typeof parsed?.voiceName === 'string' ? parsed.voiceName : '',
-        language: normalizeVoiceLanguage(parsed?.language),
+        language: 'auto',
       };
     }
   } catch {
@@ -621,7 +621,8 @@ export default function App() {
           if (!actionOutcome.skipSpeak) {
             await speech.speak(result.reply, {
               force: kind === 'voice' || liveModeRef.current,
-              languageOverride: actionOutcome.languageOverride || null,
+              languageOverride:
+                actionOutcome.languageOverride || result.language || null,
             });
           }
         }
@@ -1216,46 +1217,6 @@ export default function App() {
     await sendAssistQuery(cleaned, 'text');
   }
 
-  function handleToggleLanguageQuick() {
-    const nextLang =
-      normalizeVoiceLanguage(voiceSettings.language) === 'ml-IN'
-        ? 'en-US'
-        : 'ml-IN';
-    const nextVoice = {
-      ...voiceSettings,
-      language: nextLang,
-      voiceName: '',
-    };
-    setVoiceSettings(nextVoice);
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.voiceSettings,
-        JSON.stringify(nextVoice)
-      );
-    } catch {
-      // Ignore storage errors.
-    }
-    if (
-      !latestPrompt &&
-      (latestReply === INITIAL_REPLY ||
-        latestReply === getInitialReply('ml-IN'))
-    ) {
-      setLatestReply(getInitialReply(nextLang));
-    }
-    const isMl = nextLang === 'ml-IN';
-    showToast(
-      isMl
-        ? speech.hasMalayalamVoice
-          ? 'Malayalam voice enabled.'
-          : 'Malayalam mode on (text + mic).'
-        : 'English voice enabled.'
-    );
-    speech.speak(isMl ? 'നമസ്കാരം' : 'English voice enabled.', {
-      force: true,
-      languageOverride: nextLang,
-    });
-  }
-
   function handleSaveSettings(newVoice, newRetention, newAiProvider) {
     const retentionChanged = newRetention && newRetention !== historyRetention;
     const providerChanged = newAiProvider && newAiProvider !== aiProvider;
@@ -1473,7 +1434,6 @@ export default function App() {
               latestReply={latestReply}
               latestPrompt={latestPrompt}
               recognizedWords={speech.recognizedWords}
-              voiceLanguage={voiceSettings.language}
               isLoading={isLoading}
               isLiveMode={isLiveMode}
               isWakeArmed={isWakeArmed}
@@ -1481,7 +1441,6 @@ export default function App() {
               onOrbClick={handleTapToTalk}
               onToggleLive={handleToggleLiveVoice}
               onToggleWake={handleToggleWakeWord}
-              onToggleLanguage={handleToggleLanguageQuick}
               onDismissActionLink={() => setPendingActionLink(null)}
             />
 

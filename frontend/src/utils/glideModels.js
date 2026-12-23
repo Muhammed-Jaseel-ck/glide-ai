@@ -27,10 +27,11 @@ export const VOICE_LANGUAGE_OPTIONS = [
   { id: 'ml-IN', label: 'മലയാളം', shortLabel: 'ML', subtitle: 'Malayalam voice' },
 ];
 
-export const DEFAULT_VOICE_LANGUAGE = 'en-US';
+export const DEFAULT_VOICE_LANGUAGE = 'auto';
 
 export function normalizeVoiceLanguage(raw) {
   const value = String(raw ?? '').trim().toLowerCase();
+  if (!value || value === 'auto') return 'auto';
   if (value.startsWith('ml') || value === 'malayalam') return 'ml-IN';
   return 'en-US';
 }
@@ -247,6 +248,7 @@ export function normalizeAssist(json) {
       json.tasks_changed === true ||
       json.action_executed === true,
     clientAction,
+    language: typeof json.language === 'string' ? json.language : null,
     provider: typeof json.provider === 'string' ? json.provider : null,
   };
 }

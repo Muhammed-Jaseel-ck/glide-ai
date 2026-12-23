@@ -108,6 +108,11 @@ function scoreVoice(voice, targetLanguage = 'en-US') {
   return score;
 }
 
+function getRecognitionLang(language) {
+  const norm = normalizeVoiceLanguage(language);
+  // Chrome STT has no true "auto" tag; ml-IN hears both Malayalam and English input.
+  return norm === 'en-US' ? 'en-US' : 'ml-IN';
+}
 function getAllBrowserVoices() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   try {
@@ -476,7 +481,7 @@ export function useSpeech(voiceSettings) {
       const launchRecognizer = () => {
         if (!wakeActiveRef.current || recognitionRef.current) return;
         const recognition = new SpeechRecognition();
-        recognition.lang = normalizeVoiceLanguage(
+        recognition.lang = getRecognitionLang(
           voiceSettingsRef.current?.language
         );
         recognition.interimResults = true;
@@ -601,7 +606,7 @@ export function useSpeech(voiceSettings) {
       setRecognizedWords('');
 
       const recognition = new SpeechRecognition();
-      recognition.lang = normalizeVoiceLanguage(
+      recognition.lang = getRecognitionLang(
         languageOverride ?? voiceSettingsRef.current?.language
       );
       recognition.interimResults = true;

@@ -98,8 +98,8 @@ class AssistRequest(BaseModel):
         description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
     )
     language: Optional[str] = Field(
-        default="en-US",
-        description="Preferred voice/response language: 'en-US' or 'ml-IN'.",
+        default="auto",
+        description="Preferred voice/response language: 'auto', 'en-US', or 'ml-IN'.",
     )
 
 
@@ -134,6 +134,10 @@ class AssistModelOutput(BaseModel):
         default=None,
         description="Optional allowlisted preset action name when intent is 'device_action'.",
     )
+    language: Optional[str] = Field(
+        default=None,
+        description="Detected reply language: 'ml-IN' or 'en-US'.",
+    )
 
 
 class CodeHelpRequest(BaseModel):
@@ -147,8 +151,8 @@ class CodeHelpRequest(BaseModel):
         description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
     )
     language: Optional[str] = Field(
-        default="en-US",
-        description="Preferred voice/response language: 'en-US' or 'ml-IN'.",
+        default="auto",
+        description="Preferred voice/response language: 'auto', 'en-US', or 'ml-IN'.",
     )
 
 
@@ -902,7 +906,9 @@ _MALAYALAM_CHAR_RE = re.compile(r"[\u0D00-\u0D7F]")
 
 
 def _normalize_language(raw: Optional[str]) -> str:
-    value = (raw or "en-US").strip().lower()
+    value = (raw or "auto").strip().lower()
+    if value in ("auto", ""):
+        return "auto"
     if value.startswith("ml") or value == "malayalam":
         return "ml-IN"
     return "en-US"
@@ -913,8 +919,11 @@ def _contains_malayalam(text: str) -> bool:
 
 
 def _resolve_response_language(preferred: Optional[str], user_text: str = "") -> str:
-    if _normalize_language(preferred) == "ml-IN" or _contains_malayalam(user_text):
+    norm = _normalize_language(preferred)
+    if norm == "ml-IN" or _contains_malayalam(user_text):
         return "ml-IN"
+    if norm == "auto":
+        return "auto"
     return "en-US"
 
 
@@ -947,6 +956,14 @@ _PLAIN_ASSIST_SYSTEM_PROMPT_ML = (
     "Answer the user directly in 1 to 3 clear, natural spoken Malayalam sentences using Malayalam script (മലയാളം). "
     "Output plain spoken Malayalam only. Never return JSON, braces, field names, markdown, "
     "asterisks, hashtags, backticks, underscores, bullet lists, or emojis."
+)
+
+_PLAIN_ASSIST_SYSTEM_PROMPT_AUTO = (
+    "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
+    "Automatically match the user's spoken language: if the user asked in Malayalam or Manglish, "
+    "answer in natural spoken Malayalam script (മലയാളം); if the user asked in English (even if transcribed in Malayalam letters), "
+    "answer in clear spoken English. Answer in 1 to 3 concise spoken sentences. "
+    "Never return JSON, braces, field names, markdown, asterisks, hashtags, backticks, underscores, bullet lists, or emojis."
 )
 
 
@@ -1743,13 +1760,18 @@ def assist(request: AssistRequest) -> dict:
             return _execute_pending_action()
 
     doc_name, doc_text = _get_active_document_snapshot()
+    raw_pref_lang = _normalize_language(request.language)
+    is_auto = raw_pref_lang == "auto"
     response_lang = _resolve_response_language(request.language, user_text)
     is_ml = response_lang == "ml-IN"
 
     # Instant deterministic safe preset action fast path (~0 ms, no LLM needed).
-    quick_action = _match_quick_device_action(user_text, is_ml=is_ml)
+    quick_action = _match_quick_device_action(
+        user_text, is_ml=(is_ml or _contains_malayalam(user_text))
+    )
     if quick_action is not None:
         quick_reply, client_action = quick_action
+        detected_quick_lang = "ml-IN" if _contains_malayalam(quick_reply) else "en-US"
         return {
             "reply": quick_reply,
             "intent": "device_action",
@@ -1760,7 +1782,7 @@ def assist(request: AssistRequest) -> dict:
             "requires_confirmation": False,
             "pending_description": None,
             "tasks_changed": False,
-            "language": response_lang,
+            "language": detected_quick_lang,
             "provider": "quick-action",
         }
 
@@ -1771,7 +1793,28 @@ def assist(request: AssistRequest) -> dict:
         "switch_english, switch_theme, stop_speaking"
     )
 
-    if is_ml:
+    if is_auto:
+        system_prompt = (
+            "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
+            "Automatically detect the user's language from what they asked: "
+            "if they spoke or wrote in Malayalam or Manglish (Malayalam in English letters), reply in clear, natural spoken Malayalam script (മലയാളം) and set \"language\" to \"ml-IN\". "
+            "If they spoke or wrote in English (even if speech recognition transcribed English words in Malayalam letters like ഹലോ, വാട്ട് ഈസ് ദി ടൈം, or ഓപ്പൺ യൂട്യൂബ്), "
+            "reply in clear, natural spoken English and set \"language\" to \"en-US\". "
+            "Never leave the reply blank. Keep every answer concise (1 to 3 clear spoken sentences unless asked for detail) "
+            "and optimized for text-to-speech audio. Never use markdown symbols such as asterisks, hashtags, backticks, "
+            "underscores, emojis, or bullet lists. "
+            "Always reply with a valid JSON object using English keys: "
+            '"reply" (concise spoken string in the matched language), '
+            '"language" ("ml-IN" or "en-US"), '
+            '"intent" (one of "add_task", "delete_task", "clear_completed", "device_action", or "none"), '
+            '"action" (when intent is "device_action", one of: ' + allowed_actions_hint + '; otherwise null), '
+            '"target_text" (short task title, search query, phone digits, theme name, or null), and '
+            '"new_task" (same short task title when intent is add_task, otherwise null). '
+            "No confirmation is needed to delete tasks or clear completed tasks. "
+            "For safe web/app requests (YouTube, Maps, WhatsApp, dialer, Gmail, Spotify, search, camera, tasks, settings, theme), "
+            'set intent to "device_action" and action to the matching allowlisted name.'
+        )
+    elif is_ml:
         system_prompt = (
             "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
             "Always reply directly to whatever the user asks—questions, conversation, advice, coding, math, "
@@ -1817,16 +1860,17 @@ def assist(request: AssistRequest) -> dict:
     else:
         user_prompt = f"User request: {user_text}"
 
-    if is_ml:
+    if is_ml or is_auto:
         # Malayalam Unicode requires ~2.5-3x more tokens than English.
         assist_max_tokens = 440
         plain_max_tokens = 340
+        plain_sys = _PLAIN_ASSIST_SYSTEM_PROMPT_AUTO if is_auto else _PLAIN_ASSIST_SYSTEM_PROMPT_ML
         gemini_fn = lambda sp, up, key: _call_gemini_assist(
             sp,
             up,
             key,
             max_tokens=assist_max_tokens,
-            plain_prompt=_PLAIN_ASSIST_SYSTEM_PROMPT_ML,
+            plain_prompt=plain_sys,
             plain_max_tokens=plain_max_tokens,
         )
         deepseek_fn = lambda sp, up, key: _call_deepseek_assist(
@@ -1834,7 +1878,7 @@ def assist(request: AssistRequest) -> dict:
             up,
             key,
             max_tokens=assist_max_tokens,
-            plain_prompt=_PLAIN_ASSIST_SYSTEM_PROMPT_ML,
+            plain_prompt=plain_sys,
             plain_max_tokens=plain_max_tokens,
         )
         groq_fn = lambda sp, up, key: _call_groq_assist(
@@ -1854,6 +1898,10 @@ def assist(request: AssistRequest) -> dict:
         preferred_provider=request.provider,
     )
     result: AssistModelOutput = raw_result  # type: ignore[assignment]
+    final_lang = (
+        "ml-IN" if (is_ml or _contains_malayalam(result.reply)) else "en-US"
+    )
+    final_is_ml = final_lang == "ml-IN"
 
     if result.intent == "delete_task":
         matched = _find_matching_tasks(result.target_text or user_text)
@@ -1861,7 +1909,7 @@ def assist(request: AssistRequest) -> dict:
             return {
                 "reply": (
                     "ഡിലീറ്റ് ചെയ്യാൻ പൊരുത്തപ്പെടുന്ന ടാസ്ക് കണ്ടെത്താനായില്ല."
-                    if is_ml
+                    if final_is_ml
                     else "I could not find a matching task to delete."
                 ),
                 "requires_confirmation": False,
@@ -1870,17 +1918,17 @@ def assist(request: AssistRequest) -> dict:
                 "tasks_changed": False,
                 "new_task": None,
                 "task": None,
-                "language": response_lang,
+                "language": final_lang,
                 "provider": provider_used,
             }
-        deleted = _delete_tasks_immediately(matched, language=response_lang)
-        deleted["language"] = response_lang
+        deleted = _delete_tasks_immediately(matched, language=final_lang)
+        deleted["language"] = final_lang
         deleted["provider"] = provider_used
         return deleted
 
     if result.intent == "clear_completed":
-        cleared = _clear_completed_immediately(language=response_lang)
-        cleared["language"] = response_lang
+        cleared = _clear_completed_immediately(language=final_lang)
+        cleared["language"] = final_lang
         cleared["provider"] = provider_used
         return cleared
 
@@ -1895,7 +1943,7 @@ def assist(request: AssistRequest) -> dict:
     client_action = None
     if result.intent == "device_action" and result.action:
         client_action = _build_client_action(
-            result.action, result.target_text, is_ml=is_ml
+            result.action, result.target_text, is_ml=final_is_ml
         )
 
     return {
@@ -1908,7 +1956,7 @@ def assist(request: AssistRequest) -> dict:
         "requires_confirmation": False,
         "pending_description": None,
         "tasks_changed": created_task is not None,
-        "language": response_lang,
+        "language": final_lang,
         "provider": provider_used,
     }
 

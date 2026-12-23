@@ -3,11 +3,7 @@ import {
   Radio,
   Sparkles,
 } from 'lucide-react';
-import {
-  INITIAL_REPLY,
-  getInitialReply,
-  normalizeVoiceLanguage,
-} from '../utils/glideModels.js';
+import { INITIAL_REPLY } from '../utils/glideModels.js';
 import { VoiceOrb } from './VoiceOrb.jsx';
 
 export function ReplyStageCard({
@@ -16,7 +12,6 @@ export function ReplyStageCard({
   latestReply,
   latestPrompt,
   recognizedWords,
-  voiceLanguage = 'en-US',
   isLoading,
   isLiveMode,
   isWakeArmed = false,
@@ -24,14 +19,9 @@ export function ReplyStageCard({
   onOrbClick,
   onToggleLive,
   onToggleWake,
-  onToggleLanguage,
   onDismissActionLink,
 }) {
-  const isMalayalam = normalizeVoiceLanguage(voiceLanguage) === 'ml-IN';
-  const isWelcome =
-    (latestReply === INITIAL_REPLY ||
-      latestReply === getInitialReply('ml-IN')) &&
-    !latestPrompt;
+  const isWelcome = latestReply === INITIAL_REPLY && !latestPrompt;
   const isLong = latestReply.length > 180;
 
   return (
@@ -52,45 +42,19 @@ export function ReplyStageCard({
           {isLiveMode && voiceState === 'ready'
             ? 'Live'
             : isWakeArmed && voiceState === 'ready'
-              ? isMalayalam
-                ? 'ഹേ ഗ്ലൈഡ് പറയൂ'
-                : 'Say "Hey Glide AI"'
+              ? 'Say "Hey Glide AI"'
               : statusLabel}
         </span>
         {isLoading && <span className="spinner" aria-hidden="true" />}
-        {onToggleLanguage && (
-          <button
-            type="button"
-            className={`hero-provider-tag hero-lang-tag${isMalayalam ? ' active' : ''}`}
-            onClick={onToggleLanguage}
-            aria-pressed={isMalayalam}
-            aria-label={
-              isMalayalam
-                ? 'Malayalam voice active. Tap to switch to English'
-                : 'English voice active. Tap to switch to Malayalam'
-            }
-            title={
-              isMalayalam
-                ? 'Switch voice to English'
-                : 'Switch voice to Malayalam (മലയാളം)'
-            }
-          >
-            {isMalayalam ? 'മലയാളം' : 'EN'}
-          </button>
-        )}
       </div>
 
       {voiceState === 'listening' && (
         <div className="hero-transcript" aria-live="polite">
           {recognizedWords
             ? `"${recognizedWords}"`
-            : isMalayalam
-              ? isLiveMode
-                ? 'കേൾക്കുന്നു… മലയാളത്തിൽ സംസാരിക്കൂ.'
-                : 'മലയാളത്തിൽ സംസാരിക്കൂ…'
-              : isLiveMode
-                ? 'Live listening… speak naturally.'
-                : 'Listening… speak naturally.'}
+            : isLiveMode
+              ? 'Live listening… speak naturally.'
+              : 'Listening… speak naturally.'}
         </div>
       )}
 

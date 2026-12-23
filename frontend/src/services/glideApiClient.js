@@ -178,7 +178,7 @@ export class GlideApiClient {
     return normalizeAssist(data);
   }
 
-  async sendAssistQuery(text, { provider = 'auto', language = 'en-US' } = {}) {
+  async sendAssistQuery(text, { provider = 'auto', language = 'auto' } = {}) {
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/assist'), {
         method: 'POST',
@@ -190,7 +190,7 @@ export class GlideApiClient {
     return normalizeAssist(data);
   }
 
-  async analyzeCode({ question, code, provider = 'auto', language = 'en-US' }) {
+  async analyzeCode({ question, code, provider = 'auto', language = 'auto' }) {
     const cleanedCode = typeof code === 'string' ? code.trim() : '';
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/code-help'), {
@@ -208,7 +208,7 @@ export class GlideApiClient {
     return normalizeCodeHelp(data);
   }
 
-  async uploadDocument(file, { provider = 'auto', language = 'en-US' } = {}) {
+  async uploadDocument(file, { provider = 'auto', language = 'auto' } = {}) {
     const formData = new FormData();
     formData.append('file', file, file.name);
     formData.append('provider', provider);
@@ -233,7 +233,7 @@ export class GlideApiClient {
     return String(data.reply ?? 'Active document removed.');
   }
 
-  async analyzeVision({ mode, file, language = 'en-US' }) {
+  async analyzeVision({ mode, file, language = 'auto' }) {
     const formData = new FormData();
     formData.append('mode', mode);
     formData.append('language', language);

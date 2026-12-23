@@ -219,10 +219,12 @@ class GlideBackendTests(unittest.TestCase):
         cleaned = glide_main.clean_for_speech(ml_text)
         self.assertEqual(cleaned, "നമസ്കാരം സുഹൃത്തേ, എങ്ങനെ സഹായിക്കാം?")
 
-        # Language normalization and script detection
+        # Language normalization and auto-detection
         self.assertEqual(glide_main._resolve_response_language("ml-IN", "hello"), "ml-IN")
         self.assertEqual(glide_main._resolve_response_language("en-US", "സുഖമാണോ"), "ml-IN")
         self.assertEqual(glide_main._resolve_response_language("en-US", "hello"), "en-US")
+        self.assertEqual(glide_main._resolve_response_language("auto", "hello"), "auto")
+        self.assertEqual(glide_main._resolve_response_language("auto", "സുഖമാണോ"), "ml-IN")
 
         # Malayalam task creation and Unicode matching deletion
         self.client.post("/tasks", json={"title": "ചായ കുടിക്കാൻ"})
