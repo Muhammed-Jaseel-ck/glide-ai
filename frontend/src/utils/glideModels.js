@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   history: 'glide_ai_history',
   historyRetention: 'glide_ai_history_retention',
   aiProvider: 'glide_ai_provider',
+  wakeWord: 'glide_ai_wake_word',
 };
 
 export const AI_PROVIDER_OPTIONS = [
@@ -213,6 +214,29 @@ export function normalizeHealth(json, latencyMs = null) {
 }
 
 export function normalizeAssist(json) {
+  let clientAction = null;
+  if (json.client_action && typeof json.client_action === 'object') {
+    const type = typeof json.client_action.type === 'string'
+      ? json.client_action.type.trim().toLowerCase()
+      : '';
+    if (type) {
+      clientAction = {
+        type,
+        label:
+          typeof json.client_action.label === 'string'
+            ? json.client_action.label
+            : type,
+        url:
+          typeof json.client_action.url === 'string'
+            ? json.client_action.url
+            : null,
+        arg:
+          typeof json.client_action.arg === 'string'
+            ? json.client_action.arg
+            : null,
+      };
+    }
+  }
   return {
     reply: String(json.reply ?? 'Done.'),
     requiresConfirmation: json.requires_confirmation === true,
@@ -222,6 +246,7 @@ export function normalizeAssist(json) {
       json.new_task != null ||
       json.tasks_changed === true ||
       json.action_executed === true,
+    clientAction,
     provider: typeof json.provider === 'string' ? json.provider : null,
   };
 }
@@ -260,6 +285,7 @@ export function normalizeConfirmationStage(json) {
 
 export function friendlyProvider(raw) {
   if (!raw) return '';
+  if (raw === 'quick-action') return 'Quick Action';
   if (raw.startsWith('groq:') || raw === 'groq') return 'Groq';
   if (raw.startsWith('gemini:') || raw === 'gemini') return 'Gemini';
   if (raw.startsWith('deepseek:') || raw === 'deepseek') return 'DeepSeek';

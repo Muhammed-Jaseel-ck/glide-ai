@@ -3,6 +3,37 @@ import {
   cleanTextForSpeech,
   normalizeVoiceLanguage,
 } from '../utils/glideModels.js';
+import { parseWakeWord } from '../utils/wakeWord.js';
+
+function playWakeChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.09, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+    playTone(660, now, 0.09);
+    playTone(880, now + 0.08, 0.12);
+    setTimeout(() => {
+      ctx.close?.().catch?.(() => {});
+    }, 350);
+  } catch {
+    // Ignore Web Audio restrictions.
+  }
+}
 
 function clampRate(multiplier) {
   return Math.min(1.8, Math.max(0.25, multiplier));
@@ -103,6 +134,7 @@ export function useSpeech(voiceSettings) {
   const activeLanguage = normalizeVoiceLanguage(voiceSettings?.language);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isWakeListening, setIsWakeListening] = useState(false);
   const [recognizedWords, setRecognizedWords] = useState('');
   const [allVoices, setAllVoices] = useState(() => getAllBrowserVoices());
   const [availableVoices, setAvailableVoices] = useState(() =>
@@ -126,6 +158,11 @@ export function useSpeech(voiceSettings) {
   const speakFallbackTimerRef = useRef(null);
 
   const recognitionRef = useRef(null);
+  const wakeRecognitionRef = useRef(null);
+  const wakeActiveRef = useRef(false);
+  const wakeRestartTimerRef = useRef(null);
+  const wakeErrorCountRef = useRef(0);
+  const wakeCallbacksRef = useRef({ onWake: null, onError: null });
   const maxListenTimerRef = useRef(null);
   const pauseTimerRef = useRef(null);
   const latestTranscriptRef = useRef('');
@@ -388,6 +425,154 @@ export function useSpeech(voiceSettings) {
     finalizeSession({ submitPending: false, notifyEnd: true });
   }, [finalizeSession]);
 
+  const stopWakeWordListening = useCallback(() => {
+    wakeActiveRef.current = false;
+    wakeErrorCountRef.current = 0;
+    if (wakeRestartTimerRef.current !== null) {
+      clearTimeout(wakeRestartTimerRef.current);
+      wakeRestartTimerRef.current = null;
+    }
+    const active = wakeRecognitionRef.current;
+    wakeRecognitionRef.current = null;
+    if (active) {
+      try {
+        active.onresult = null;
+        active.onend = null;
+        active.onerror = null;
+        active.abort();
+      } catch {
+        // Ignore abort errors.
+      }
+    }
+    setIsWakeListening(false);
+  }, []);
+
+  const startWakeWordListening = useCallback(
+    ({ onWake, onError } = {}) => {
+      const SpeechRecognition = getSpeechRecognitionCtor();
+      if (!SpeechRecognition) return false;
+
+      if (wakeRestartTimerRef.current !== null) {
+        clearTimeout(wakeRestartTimerRef.current);
+        wakeRestartTimerRef.current = null;
+      }
+      const prev = wakeRecognitionRef.current;
+      wakeRecognitionRef.current = null;
+      if (prev) {
+        try {
+          prev.onresult = null;
+          prev.onend = null;
+          prev.onerror = null;
+          prev.abort();
+        } catch {
+          // Ignore abort errors.
+        }
+      }
+
+      wakeCallbacksRef.current = { onWake, onError };
+      wakeActiveRef.current = true;
+      wakeErrorCountRef.current = 0;
+
+      const launchRecognizer = () => {
+        if (!wakeActiveRef.current || recognitionRef.current) return;
+        const recognition = new SpeechRecognition();
+        recognition.lang = normalizeVoiceLanguage(
+          voiceSettingsRef.current?.language
+        );
+        recognition.interimResults = true;
+        recognition.continuous = true;
+        recognition.maxAlternatives = 1;
+
+        let triggered = false;
+
+        recognition.onresult = (event) => {
+          if (!wakeActiveRef.current || triggered) return;
+          const startIdx = Math.max(0, event.resultIndex ?? 0);
+          let combined = '';
+          for (let i = startIdx; i < event.results.length; i += 1) {
+            const res = event.results[i];
+            if (res && res[0]) {
+              combined += ` ${String(res[0].transcript || '')}`;
+            }
+          }
+          const { matched, command } = parseWakeWord(combined);
+          if (matched) {
+            triggered = true;
+            wakeErrorCountRef.current = 0;
+            playWakeChime();
+            // Pause wake listener cleanly before handing off to command listening.
+            wakeActiveRef.current = false;
+            wakeRecognitionRef.current = null;
+            setIsWakeListening(false);
+            try {
+              recognition.onresult = null;
+              recognition.onend = null;
+              recognition.onerror = null;
+              recognition.abort();
+            } catch {
+              // Ignore abort errors.
+            }
+            wakeCallbacksRef.current.onWake?.(command);
+          }
+        };
+
+        recognition.onerror = (event) => {
+          const errCode = event?.error || 'unknown';
+          if (
+            errCode === 'not-allowed' ||
+            errCode === 'service-not-allowed' ||
+            errCode === 'audio-capture'
+          ) {
+            stopWakeWordListening();
+            wakeCallbacksRef.current.onError?.(errCode);
+            return;
+          }
+          if (errCode !== 'no-speech' && errCode !== 'aborted') {
+            wakeErrorCountRef.current += 1;
+          }
+        };
+
+        recognition.onend = () => {
+          if (wakeRecognitionRef.current === recognition) {
+            wakeRecognitionRef.current = null;
+          }
+          if (!wakeActiveRef.current || triggered) {
+            if (!wakeActiveRef.current) setIsWakeListening(false);
+            return;
+          }
+          if (wakeErrorCountRef.current >= 5) {
+            stopWakeWordListening();
+            wakeCallbacksRef.current.onError?.('too-many-errors');
+            return;
+          }
+          const delay = wakeErrorCountRef.current > 0 ? 1200 : 250;
+          wakeRestartTimerRef.current = setTimeout(() => {
+            wakeRestartTimerRef.current = null;
+            launchRecognizer();
+          }, delay);
+        };
+
+        try {
+          wakeRecognitionRef.current = recognition;
+          setIsWakeListening(true);
+          recognition.start();
+        } catch {
+          wakeRecognitionRef.current = null;
+          setIsWakeListening(false);
+          wakeErrorCountRef.current += 1;
+          if (wakeErrorCountRef.current >= 3) {
+            stopWakeWordListening();
+            wakeCallbacksRef.current.onError?.('start-failed');
+          }
+        }
+      };
+
+      launchRecognizer();
+      return true;
+    },
+    [stopWakeWordListening]
+  );
+
   const startListening = useCallback(
     ({
       onResult,
@@ -403,6 +588,7 @@ export function useSpeech(voiceSettings) {
         return false;
       }
 
+      stopWakeWordListening();
       stopSpeaking();
       if (recognitionRef.current) {
         submittedRef.current = true;
@@ -476,16 +662,17 @@ export function useSpeech(voiceSettings) {
         return false;
       }
     },
-    [finalizeSession, stopSpeaking]
+    [finalizeSession, stopSpeaking, stopWakeWordListening]
   );
 
   useEffect(() => {
     return () => {
+      stopWakeWordListening();
       stopSpeaking();
       submittedRef.current = true;
       finalizeSession({ submitPending: false, notifyEnd: false });
     };
-  }, [finalizeSession, stopSpeaking]);
+  }, [finalizeSession, stopSpeaking, stopWakeWordListening]);
 
   const getVoicesForLanguage = useCallback(
     (language) => getSortedVoicesForLanguage(language, allVoicesRef.current),
@@ -495,6 +682,7 @@ export function useSpeech(voiceSettings) {
   return {
     isSpeaking,
     isListening,
+    isWakeListening,
     recognizedWords,
     availableVoices,
     hasMalayalamVoice: malayalamVoices.length > 0,
@@ -505,5 +693,8 @@ export function useSpeech(voiceSettings) {
     startListening,
     stopListening,
     cancelListening,
+    startWakeWordListening,
+    stopWakeWordListening,
+    playWakeChime,
   };
 }

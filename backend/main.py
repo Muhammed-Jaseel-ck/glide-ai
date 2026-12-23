@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal, Optional, TypeVar
+from urllib.parse import quote_plus
 
 import docx
 import httpx
@@ -114,17 +115,23 @@ class AssistModelOutput(BaseModel):
     reply: str = Field(
         description="Concise spoken audio response with no markdown symbols."
     )
-    intent: Literal["add_task", "delete_task", "clear_completed", "none"] = Field(
+    intent: Literal[
+        "add_task", "delete_task", "clear_completed", "device_action", "none"
+    ] = Field(
         default="none",
-        description="Detected user intent: 'add_task', 'delete_task', 'clear_completed', or 'none'.",
+        description="Detected user intent: 'add_task', 'delete_task', 'clear_completed', 'device_action', or 'none'.",
     )
     target_text: Optional[str] = Field(
         default=None,
-        description="Task title for add_task or search text for delete_task; otherwise null.",
+        description="Task title for add_task, search text for delete_task, or optional argument for device_action; otherwise null.",
     )
     new_task: Optional[str] = Field(
         default=None,
         description="Optional short task title if the user asked to add or remember a task; otherwise null.",
+    )
+    action: Optional[str] = Field(
+        default=None,
+        description="Optional allowlisted preset action name when intent is 'device_action'.",
     )
 
 
@@ -371,6 +378,233 @@ def _extract_json_dict(raw_text: str) -> dict:
     return parsed
 
 
+_ALLOWED_DEVICE_ACTIONS = frozenset(
+    {
+        "open_youtube",
+        "open_maps",
+        "open_whatsapp",
+        "open_dialer",
+        "open_sms",
+        "open_gmail",
+        "open_search",
+        "open_spotify",
+        "open_calendar",
+        "open_camera_scene",
+        "open_camera_ocr",
+        "open_code_help",
+        "open_tasks",
+        "open_history",
+        "open_settings",
+        "switch_malayalam",
+        "switch_english",
+        "switch_theme",
+        "stop_speaking",
+    }
+)
+
+_ACTION_LABELS: dict[str, tuple[str, str]] = {
+    "open_youtube": ("YouTube", "യൂട്യൂബ്"),
+    "open_maps": ("Google Maps", "ഗൂഗിൾ മാപ്സ്"),
+    "open_whatsapp": ("WhatsApp", "വാട്സാപ്പ്"),
+    "open_dialer": ("Phone dialer", "ഫോൺ ഡയലർ"),
+    "open_sms": ("Messages", "മെസ്സേജുകൾ"),
+    "open_gmail": ("Gmail", "ജിമെയിൽ"),
+    "open_search": ("Google Search", "ഗൂഗിൾ സെർച്ച്"),
+    "open_spotify": ("Spotify", "സ്പോട്ടിഫൈ"),
+    "open_calendar": ("Google Calendar", "ഗൂഗിൾ കലണ്ടർ"),
+    "open_camera_scene": ("Scene camera", "സീൻ ക്യാമറ"),
+    "open_camera_ocr": ("Read text camera", "ടെക്സ്റ്റ് വായിക്കാനുള്ള ക്യാമറ"),
+    "open_code_help": ("Code Help", "കോഡ് ഹെൽപ്പ്"),
+    "open_tasks": ("Tasks", "ടാസ്കുകൾ"),
+    "open_history": ("History", "ഹിസ്റ്ററി"),
+    "open_settings": ("Settings", "സെറ്റിംഗുകൾ"),
+    "switch_malayalam": ("Malayalam voice", "മലയാളം വോയിസ്"),
+    "switch_english": ("English voice", "ഇംഗ്ലീഷ് വോയിസ്"),
+    "switch_theme": ("Theme", "തീം"),
+    "stop_speaking": ("Stop speaking", "നിർത്തുന്നു"),
+}
+
+
+def _sanitize_phone_number(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    cleaned = re.sub(r"[^0-9+]", "", raw)
+    if cleaned.startswith("+"):
+        return "+" + cleaned[1:].replace("+", "")
+    return cleaned.replace("+", "")
+
+
+def _build_client_action(
+    action: Optional[str], arg: Optional[str] = None, is_ml: bool = False
+) -> Optional[dict]:
+    name = (action or "").strip().lower()
+    if name not in _ALLOWED_DEVICE_ACTIONS:
+        return None
+
+    clean_arg = clean_for_speech(arg)[:120].strip() if arg else ""
+    url: Optional[str] = None
+    out_arg: Optional[str] = clean_arg or None
+
+    if name == "open_youtube":
+        url = (
+            f"https://www.youtube.com/results?search_query={quote_plus(clean_arg)}"
+            if clean_arg
+            else "https://www.youtube.com"
+        )
+    elif name == "open_maps":
+        url = (
+            f"https://www.google.com/maps/search/?api=1&query={quote_plus(clean_arg)}"
+            if clean_arg
+            else "https://www.google.com/maps"
+        )
+    elif name == "open_whatsapp":
+        digits = re.sub(r"[^0-9]", "", clean_arg)
+        url = f"https://wa.me/{digits}" if len(digits) >= 7 else "https://web.whatsapp.com"
+        out_arg = digits if len(digits) >= 7 else None
+    elif name == "open_dialer":
+        phone = _sanitize_phone_number(clean_arg)
+        url = f"tel:{phone}"
+        out_arg = phone or None
+    elif name == "open_sms":
+        phone = _sanitize_phone_number(clean_arg)
+        url = f"sms:{phone}"
+        out_arg = phone or None
+    elif name == "open_gmail":
+        url = "https://mail.google.com"
+    elif name == "open_search":
+        if not clean_arg:
+            return None
+        url = f"https://www.google.com/search?q={quote_plus(clean_arg)}"
+    elif name == "open_spotify":
+        url = (
+            f"https://open.spotify.com/search/{quote_plus(clean_arg)}"
+            if clean_arg
+            else "https://open.spotify.com"
+        )
+    elif name == "open_calendar":
+        url = "https://calendar.google.com"
+    elif name == "switch_theme":
+        lowered = clean_arg.lower()
+        if "graphite" in lowered or "dark" in lowered or "night" in lowered:
+            out_arg = "graphite"
+        elif "sand" in lowered or "warm" in lowered:
+            out_arg = "sand"
+        elif "ivory" in lowered or "light" in lowered:
+            out_arg = "ivory"
+        else:
+            out_arg = None
+
+    label_en, label_ml = _ACTION_LABELS[name]
+    return {
+        "type": name,
+        "label": label_ml if is_ml else label_en,
+        "url": url,
+        "arg": out_arg,
+    }
+
+
+def _match_quick_device_action(
+    user_text: str, is_ml: bool
+) -> Optional[tuple[str, dict]]:
+    raw = user_text.strip()
+    lowered = re.sub(r"[.,!?]+$", "", raw.lower()).strip()
+
+    def _pack(action: str, arg: Optional[str], en: str, ml: str):
+        built = _build_client_action(action, arg, is_ml=is_ml)
+        if not built:
+            return None
+        return (ml if is_ml else en), built
+
+    # In-app Glide controls
+    if re.search(
+        r"^(?:open|switch to|change to|use|speak)\s+malayalam$|^malayalam\s+(?:mode|voice)$|മലയാളത്തിലേക്ക്\s*മാറ്റൂ|മലയാളം\s*(?:ഓൺ|ആക്കൂ)",
+        lowered,
+    ):
+        return _pack(
+            "switch_malayalam",
+            None,
+            "Switching to Malayalam voice.",
+            "മലയാളം വോയിസിലേക്ക് മാറ്റുന്നു.",
+        )
+    if re.search(
+        r"^(?:open|switch to|change to|use|speak)\s+english$|^english\s+(?:mode|voice)$|ഇംഗ്ലീഷിലേക്ക്\s*മാറ്റൂ|ഇംഗ്ലീഷ്\s*(?:ഓൺ|ആക്കൂ)",
+        lowered,
+    ):
+        return _pack(
+            "switch_english",
+            None,
+            "Switching to English voice.",
+            "ഇംഗ്ലീഷ് വോയിസിലേക്ക് മാറ്റുന്നു.",
+        )
+    if re.search(r"^(?:dark mode|graphite theme|switch to dark|enable dark mode)$", lowered):
+        return _pack("switch_theme", "graphite", "Switching to Graphite dark theme.", "ഡാർക്ക് തീമിലേക്ക് മാറ്റുന്നു.")
+    if re.search(r"^(?:light mode|ivory theme|switch to light|enable light mode)$", lowered):
+        return _pack("switch_theme", "ivory", "Switching to Ivory light theme.", "ലൈറ്റ് തീമിലേക്ക് മാറ്റുന്നു.")
+    if re.search(r"^(?:sand theme|warm theme|switch to sand)$", lowered):
+        return _pack("switch_theme", "sand", "Switching to Sand theme.", "സാൻഡ് തീമിലേക്ക് മാറ്റുന്നു.")
+    if re.search(r"^(?:open|show|describe|scan)?\s*(?:the\s+)?(?:camera|scene)$|^what(?:'s| is) in front of me$|ക്യാമറ\s*തുറക്കൂ", lowered):
+        return _pack("open_camera_scene", None, "Opening the camera.", "ക്യാമറ തുറക്കുന്നു.")
+    if re.search(r"^(?:open\s+)?(?:read|scan)\s+text$|ടെക്സ്റ്റ്\s*വായിക്കൂ", lowered):
+        return _pack("open_camera_ocr", None, "Opening text reader camera.", "ടെക്സ്റ്റ് വായിക്കാനുള്ള ക്യാമറ തുറക്കുന്നു.")
+    if re.search(r"^(?:open|show)\s+(?:my\s+)?tasks?$|ടാസ്കുകൾ\s*(?:തുറക്കൂ|കാണിക്കൂ)", lowered):
+        return _pack("open_tasks", None, "Opening your tasks.", "ടാസ്കുകൾ തുറക്കുന്നു.")
+    if re.search(r"^(?:open|show)\s+(?:my\s+)?history$|ഹിസ്റ്ററി\s*തുറക്കൂ", lowered):
+        return _pack("open_history", None, "Opening history.", "ഹിസ്റ്ററി തുറക്കുന്നു.")
+    if re.search(r"^(?:open|show)\s+settings?$|സെറ്റിംഗുകൾ\s*തുറക്കൂ", lowered):
+        return _pack("open_settings", None, "Opening settings.", "സെറ്റിംഗുകൾ തുറക്കുന്നു.")
+    if re.search(r"^(?:open|show)\s+code\s+help$", lowered):
+        return _pack("open_code_help", None, "Opening Code Help.", "കോഡ് ഹെൽപ്പ് തുറക്കുന്നു.")
+
+    # External safe preset apps/links
+    yt_search = re.match(
+        r"^(?:play|search youtube for|youtube search|open youtube and search(?: for)?)\s+(.+?)(?:\s+on\s+youtube)?$",
+        lowered,
+    )
+    if yt_search and ("youtube" in lowered or lowered.startswith("play ")):
+        q = yt_search.group(1).strip()
+        if q:
+            return _pack("open_youtube", q, f"Opening YouTube for {q}.", f"{q} എന്നതിനായി യൂട്യൂബ് തുറക്കുന്നു.")
+    if re.search(r"^(?:open|launch|go to)\s+youtube$|^youtube$|യൂട്യൂബ്\s*തുറക്കൂ", lowered):
+        return _pack("open_youtube", None, "Opening YouTube.", "യൂട്യൂബ് തുറക്കുന്നു.")
+
+    maps_q = re.match(
+        r"^(?:open maps(?: for| to)?|navigate to|directions to|show .+ on maps)\s+(.+)$",
+        lowered,
+    )
+    if maps_q and not lowered.startswith("show "):
+        q = maps_q.group(1).strip()
+        return _pack("open_maps", q, f"Opening Google Maps for {q}.", f"{q} എന്നതിനായി ഗൂഗിൾ മാപ്സ് തുറക്കുന്നു.")
+    if re.search(r"^(?:open|launch)\s+(?:google\s+)?maps$|മാപ്സ്\s*തുറക്കൂ", lowered):
+        return _pack("open_maps", None, "Opening Google Maps.", "ഗൂഗിൾ മാപ്സ് തുറക്കുന്നു.")
+
+    if re.search(r"^(?:open|launch)\s+whatsapp$|^whatsapp$|വാട്സാപ്പ്\s*തുറക്കൂ", lowered):
+        return _pack("open_whatsapp", None, "Opening WhatsApp.", "വാട്സാപ്പ് തുറക്കുന്നു.")
+    if re.search(r"^(?:open|launch)\s+(?:gmail|email|mail)$", lowered):
+        return _pack("open_gmail", None, "Opening Gmail.", "ജിമെയിൽ തുറക്കുന്നു.")
+    if re.search(r"^(?:open|launch)\s+spotify$", lowered):
+        return _pack("open_spotify", None, "Opening Spotify.", "സ്പോട്ടിഫൈ തുറക്കുന്നു.")
+    if re.search(r"^(?:open|launch)\s+(?:google\s+)?calendar$", lowered):
+        return _pack("open_calendar", None, "Opening Google Calendar.", "ഗൂഗിൾ കലണ്ടർ തുറക്കുന്നു.")
+
+    dial_match = re.match(r"^(?:call|dial|phone)\s+([+0-9][0-9\s\-()+]{2,})$", raw.strip(), re.IGNORECASE)
+    if dial_match:
+        num = _sanitize_phone_number(dial_match.group(1))
+        if len(re.sub(r"\D", "", num)) >= 3:
+            return _pack("open_dialer", num, f"Opening dialer for {num}.", f"{num} എന്ന നമ്പർ ഡയൽ ചെയ്യുന്നു.")
+    if re.search(r"^(?:open\s+)?(?:the\s+)?(?:phone\s+)?dialer$", lowered):
+        return _pack("open_dialer", None, "Opening phone dialer.", "ഫോൺ ഡയലർ തുറക്കുന്നു.")
+
+    search_match = re.match(
+        r"^(?:search(?: google)? for|google)\s+(.+)$", raw.strip(), re.IGNORECASE
+    )
+    if search_match:
+        q = search_match.group(1).strip()
+        if q:
+            return _pack("open_search", q, f"Searching Google for {q}.", f"{q} എന്ന് ഗൂഗിളിൽ തിരയുന്നു.")
+
+    return None
+
+
 def _parse_assist_output(raw_text: str) -> AssistModelOutput:
     data = _extract_json_dict(raw_text)
     reply = clean_for_speech(str(data.get("reply", "")))
@@ -378,7 +612,13 @@ def _parse_assist_output(raw_text: str) -> AssistModelOutput:
         raise ValueError("Model JSON returned an empty reply.")
 
     raw_intent = str(data.get("intent") or "none").strip().lower()
-    if raw_intent not in ("add_task", "delete_task", "clear_completed", "none"):
+    if raw_intent not in (
+        "add_task",
+        "delete_task",
+        "clear_completed",
+        "device_action",
+        "none",
+    ):
         raw_intent = "none"
 
     def _clean_optional_str(value: object) -> Optional[str]:
@@ -391,6 +631,13 @@ def _parse_assist_output(raw_text: str) -> AssistModelOutput:
 
     target_text = _clean_optional_str(data.get("target_text"))
     new_task = _clean_optional_str(data.get("new_task"))
+    action = _clean_optional_str(data.get("action"))
+    if action is not None:
+        action = action.lower()
+        if action not in _ALLOWED_DEVICE_ACTIONS:
+            action = None
+    if raw_intent == "device_action" and action is None:
+        raw_intent = "none"
     if raw_intent == "none" and new_task is not None:
         raw_intent = "add_task"
         target_text = target_text or new_task
@@ -403,6 +650,7 @@ def _parse_assist_output(raw_text: str) -> AssistModelOutput:
         intent=raw_intent,  # type: ignore[arg-type]
         target_text=target_text,
         new_task=new_task,
+        action=action,
     )
 
 
@@ -1466,6 +1714,31 @@ def assist(request: AssistRequest) -> dict:
     response_lang = _resolve_response_language(request.language, user_text)
     is_ml = response_lang == "ml-IN"
 
+    # Instant deterministic safe preset action fast path (~0 ms, no LLM needed).
+    quick_action = _match_quick_device_action(user_text, is_ml=is_ml)
+    if quick_action is not None:
+        quick_reply, client_action = quick_action
+        return {
+            "reply": quick_reply,
+            "intent": "device_action",
+            "target_text": client_action.get("arg"),
+            "new_task": None,
+            "task": None,
+            "client_action": client_action,
+            "requires_confirmation": False,
+            "pending_description": None,
+            "tasks_changed": False,
+            "language": response_lang,
+            "provider": "quick-action",
+        }
+
+    allowed_actions_hint = (
+        "open_youtube, open_maps, open_whatsapp, open_dialer, open_sms, open_gmail, "
+        "open_search, open_spotify, open_calendar, open_camera_scene, open_camera_ocr, "
+        "open_code_help, open_tasks, open_history, open_settings, switch_malayalam, "
+        "switch_english, switch_theme, stop_speaking"
+    )
+
     if is_ml:
         system_prompt = (
             "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
@@ -1477,8 +1750,9 @@ def assist(request: AssistRequest) -> dict:
             "underscores, emojis, or bullet lists. "
             "Always reply with a valid JSON object using English keys: "
             '"reply" (concise spoken Malayalam string in മലയാളം script), '
-            '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
-            '"target_text" (short task title for add_task, search text for delete_task, or null), and '
+            '"intent" (one of "add_task", "delete_task", "clear_completed", "device_action", or "none"), '
+            '"action" (when intent is "device_action", one of: ' + allowed_actions_hint + '; otherwise null), '
+            '"target_text" (short task title, search query, phone digits, theme name, or null), and '
             '"new_task" (same short task title when intent is add_task, otherwise null). '
             "No confirmation is needed to delete tasks or clear completed tasks."
         )
@@ -1492,11 +1766,13 @@ def assist(request: AssistRequest) -> dict:
             "underscores, emojis, or bullet lists. "
             "Always reply with a valid JSON object containing these keys: "
             '"reply" (concise spoken string), '
-            '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
-            '"target_text" (short task title for add_task, search text for delete_task, or null), and '
+            '"intent" (one of "add_task", "delete_task", "clear_completed", "device_action", or "none"), '
+            '"action" (when intent is "device_action", one of: ' + allowed_actions_hint + '; otherwise null), '
+            '"target_text" (short task title, search query, phone digits, theme name, or null), and '
             '"new_task" (same short task title when intent is add_task, otherwise null). '
-            "No confirmation is needed to delete tasks or clear completed tasks: when the user asks to delete a task "
-            'or clear completed tasks, set intent to "delete_task" or "clear_completed" and set target_text appropriately.'
+            "No confirmation is needed to delete tasks or clear completed tasks. "
+            "For safe web/app requests (YouTube, Maps, WhatsApp, dialer, Gmail, Spotify, search, camera, tasks, settings, language, theme), "
+            'set intent to "device_action" and action to the matching allowlisted name.'
         )
 
     if doc_name and doc_text:
@@ -1584,12 +1860,19 @@ def assist(request: AssistRequest) -> dict:
         created_task = _insert_task(task_title)
         task_title = created_task["title"]
 
+    client_action = None
+    if result.intent == "device_action" and result.action:
+        client_action = _build_client_action(
+            result.action, result.target_text, is_ml=is_ml
+        )
+
     return {
         "reply": result.reply,
         "intent": result.intent,
         "target_text": result.target_text,
         "new_task": task_title if created_task else None,
         "task": created_task,
+        "client_action": client_action,
         "requires_confirmation": False,
         "pending_description": None,
         "tasks_changed": created_task is not None,

@@ -1,8 +1,10 @@
 import {
   Copy,
+  ExternalLink,
   Radio,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
 } from 'lucide-react';
 import {
@@ -24,10 +26,14 @@ export function ReplyStageCard({
   voiceLanguage = 'en-US',
   isLoading,
   isLiveMode,
+  isWakeArmed = false,
+  pendingActionLink = null,
   backendConnected,
   onOrbClick,
   onToggleLive,
+  onToggleWake,
   onToggleLanguage,
+  onDismissActionLink,
   onReplay,
   onCopy,
   onRetryConnection,
@@ -55,7 +61,15 @@ export function ReplyStageCard({
 
       <div className={`hero-status-line state-${voiceState}`}>
         <span className="hero-status-dot" aria-hidden="true" />
-        <span>{isLiveMode && voiceState === 'ready' ? 'Live' : statusLabel}</span>
+        <span>
+          {isLiveMode && voiceState === 'ready'
+            ? 'Live'
+            : isWakeArmed && voiceState === 'ready'
+              ? isMalayalam
+                ? 'ഹേ ഗ്ലൈഡ് പറയൂ'
+                : 'Say "Hey Glide AI"'
+              : statusLabel}
+        </span>
         {isLoading && <span className="spinner" aria-hidden="true" />}
         {providerBadge && (
           <button
@@ -117,6 +131,28 @@ export function ReplyStageCard({
       </p>
 
       <div className="hero-utils">
+        {onToggleWake && (
+          <button
+            type="button"
+            className={`text-action-btn wake-word-btn${isWakeArmed ? ' active' : ''}`}
+            aria-pressed={isWakeArmed}
+            aria-label={
+              isWakeArmed
+                ? 'Stop listening for Hey Glide AI wake word'
+                : 'Start listening for Hey Glide AI wake word while this tab is open'
+            }
+            title="Hands-free wake word (works while tab is open)"
+            onClick={onToggleWake}
+          >
+            {isWakeArmed ? (
+              <span className="wake-pulse-dot" aria-hidden="true" />
+            ) : (
+              <Sparkles size={14} aria-hidden="true" />
+            )}
+            {isWakeArmed ? 'Wake · On' : 'Hey Glide'}
+          </button>
+        )}
+
         <button
           type="button"
           className={`text-action-btn live-voice-btn${isLiveMode ? ' active' : ''}`}
@@ -155,6 +191,19 @@ export function ReplyStageCard({
           <Copy size={14} aria-hidden="true" />
           Copy
         </button>
+
+        {pendingActionLink?.url && (
+          <a
+            href={pendingActionLink.url}
+            target={pendingActionLink.url.startsWith('https:') ? '_blank' : undefined}
+            rel={pendingActionLink.url.startsWith('https:') ? 'noopener noreferrer' : undefined}
+            className="text-action-btn action-launch-link"
+            onClick={() => onDismissActionLink?.()}
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+            Open {pendingActionLink.label}
+          </a>
+        )}
 
         {!backendConnected && onRetryConnection && (
           <button

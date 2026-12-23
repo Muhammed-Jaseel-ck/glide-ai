@@ -709,6 +709,45 @@ textarea:focus-visible {
   color: var(--warning);
 }
 
+.wake-word-btn.active {
+  border-color: var(--success);
+  color: var(--success);
+  background: var(--surface-muted);
+}
+
+.wake-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 60%, transparent);
+  animation: wake-pulse 1.9s ease-out infinite;
+}
+
+@keyframes wake-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.action-launch-link {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.action-launch-link:hover {
+  opacity: 0.92;
+}
+
 .hero-prompt {
   margin-top: 14px;
   max-width: 540px;

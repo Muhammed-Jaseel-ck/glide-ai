@@ -17,6 +17,8 @@ export function SettingsDialog({
   defaultUrl,
   initialVoiceSettings,
   getVoicesForLanguage,
+  isWakeArmed = false,
+  onToggleWake,
   initialAiProvider,
   initialHistoryRetention,
   initialHealth,
@@ -367,6 +369,31 @@ export function SettingsDialog({
             }
           />
         </label>
+
+        {onToggleWake && (
+          <label
+            htmlFor="wake-word-toggle"
+            className="switch-row"
+            style={{ marginTop: 10 }}
+          >
+            <span>
+              <span className="switch-title" style={{ display: 'block' }}>
+                &ldquo;Hey Glide AI&rdquo; wake word
+              </span>
+              <span className="switch-sub" style={{ display: 'block' }}>
+                Hands-free while this tab is open (browsers pause mic when closed or locked)
+              </span>
+            </span>
+            <input
+              id="wake-word-toggle"
+              name="wakeWord"
+              type="checkbox"
+              className="switch-input"
+              checked={isWakeArmed}
+              onChange={() => onToggleWake()}
+            />
+          </label>
+        )}
 
         <label
           htmlFor="voice-select"

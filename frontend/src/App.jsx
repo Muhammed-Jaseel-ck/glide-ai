@@ -36,6 +36,7 @@ import {
   pruneHistoryEntries,
   validateServerUrl,
 } from './utils/glideModels.js';
+import { getSafeActionUrl } from './utils/wakeWord.js';
 
 function loadStoredAiProvider() {
   try {
@@ -158,11 +159,21 @@ export default function App() {
   const [lastCameraCaption, setLastCameraCaption] = useState('');
   const [mainMicActive, setMainMicActive] = useState(false);
   const [isLiveMode, setIsLiveMode] = useState(false);
+  const [isWakeArmed, setIsWakeArmed] = useState(false);
+  const [pendingActionLink, setPendingActionLink] = useState(null);
 
   const liveModeRef = useRef(false);
   const liveResumeTimerRef = useRef(null);
   const liveSilenceCountRef = useRef(0);
   const startLiveListenRef = useRef(null);
+  const wakeArmedRef = useRef(false);
+  const wakeResumeTimerRef = useRef(null);
+  const startWakeListenRef = useRef(null);
+  const sendAssistQueryRef = useRef(null);
+  const cameraModeRef = useRef(null);
+  cameraModeRef.current = cameraMode;
+  const codeHelpOpenRef = useRef(false);
+  codeHelpOpenRef.current = codeHelpOpen;
 
   const docInputRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -210,9 +221,57 @@ export default function App() {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (liveResumeTimerRef.current) clearTimeout(liveResumeTimerRef.current);
+      if (wakeResumeTimerRef.current) clearTimeout(wakeResumeTimerRef.current);
       liveModeRef.current = false;
+      wakeArmedRef.current = false;
     };
   }, []);
+
+  const clearWakeResumeTimer = useCallback(() => {
+    if (wakeResumeTimerRef.current !== null) {
+      clearTimeout(wakeResumeTimerRef.current);
+      wakeResumeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleWakeResume = useCallback(
+    (delayMs = 240) => {
+      clearWakeResumeTimer();
+      if (
+        !wakeArmedRef.current ||
+        liveModeRef.current ||
+        cameraModeRef.current ||
+        codeHelpOpenRef.current
+      ) {
+        return;
+      }
+      wakeResumeTimerRef.current = setTimeout(() => {
+        wakeResumeTimerRef.current = null;
+        if (
+          wakeArmedRef.current &&
+          !liveModeRef.current &&
+          !cameraModeRef.current &&
+          !codeHelpOpenRef.current
+        ) {
+          startWakeListenRef.current?.();
+        }
+      }, delayMs);
+    },
+    [clearWakeResumeTimer]
+  );
+
+  const disarmWakeWord = useCallback(
+    ({ silent = false } = {}) => {
+      wakeArmedRef.current = false;
+      clearWakeResumeTimer();
+      setIsWakeArmed(false);
+      speech.stopWakeWordListening();
+      if (!silent) {
+        setStatusLabel('Ready');
+      }
+    },
+    [clearWakeResumeTimer, speech]
+  );
 
   const clearLiveResumeTimer = useCallback(() => {
     if (liveResumeTimerRef.current !== null) {
@@ -386,7 +445,11 @@ export default function App() {
 
   const handleUniversalStop = useCallback(() => {
     clearLiveResumeTimer();
+    clearWakeResumeTimer();
     speech.stopSpeaking();
+    if (wakeArmedRef.current) {
+      disarmWakeWord({ silent: true });
+    }
     if (liveModeRef.current) {
       liveModeRef.current = false;
       liveSilenceCountRef.current = 0;
@@ -397,7 +460,7 @@ export default function App() {
       setMainMicActive(false);
       setStatusLabel('Ready');
     }
-  }, [clearLiveResumeTimer, mainMicActive, speech]);
+  }, [clearLiveResumeTimer, clearWakeResumeTimer, disarmWakeWord, mainMicActive, speech]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -409,6 +472,103 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [settingsOpen, codeHelpOpen, cameraMode, handleUniversalStop]);
 
+  const executeClientAction = useCallback(
+    (clientAction) => {
+      if (!clientAction || !clientAction.type) return { skipSpeak: false };
+      const { type, label, arg } = clientAction;
+
+      if (type === 'stop_speaking') {
+        speech.stopSpeaking();
+        return { skipSpeak: true };
+      }
+      if (type === 'open_camera_scene') {
+        clearWakeResumeTimer();
+        speech.stopWakeWordListening();
+        stopLiveMode({ silent: true });
+        pendingVisionModeRef.current = 'scene';
+        setLastCameraCaption('');
+        setCameraMode('scene');
+        return { skipSpeak: false };
+      }
+      if (type === 'open_camera_ocr') {
+        clearWakeResumeTimer();
+        speech.stopWakeWordListening();
+        stopLiveMode({ silent: true });
+        pendingVisionModeRef.current = 'ocr';
+        setLastCameraCaption('');
+        setCameraMode('ocr');
+        return { skipSpeak: false };
+      }
+      if (type === 'open_code_help') {
+        clearWakeResumeTimer();
+        speech.stopWakeWordListening();
+        stopLiveMode({ silent: true });
+        setCodeHelpOpen(true);
+        return { skipSpeak: false };
+      }
+      if (type === 'open_tasks') {
+        setActiveTab('tasks');
+        return { skipSpeak: false };
+      }
+      if (type === 'open_history') {
+        setActiveTab('history');
+        return { skipSpeak: false };
+      }
+      if (type === 'open_settings') {
+        stopLiveMode({ silent: true });
+        setSettingsOpen(true);
+        return { skipSpeak: false };
+      }
+      if (type === 'switch_malayalam' || type === 'switch_english') {
+        const nextLang = type === 'switch_malayalam' ? 'ml-IN' : 'en-US';
+        setVoiceSettings((prev) => {
+          const next = { ...prev, language: nextLang, voiceName: '' };
+          try {
+            window.localStorage.setItem(
+              STORAGE_KEYS.voiceSettings,
+              JSON.stringify(next)
+            );
+          } catch {
+            // Ignore storage errors.
+          }
+          return next;
+        });
+        return { skipSpeak: false, languageOverride: nextLang };
+      }
+      if (type === 'switch_theme') {
+        if (arg && THEMES.some((t) => t.id === arg)) {
+          setTheme(arg);
+        } else {
+          handleToggleThemeQuick();
+        }
+        return { skipSpeak: false };
+      }
+
+      const safeUrl = getSafeActionUrl(clientAction.url);
+      if (safeUrl) {
+        if (safeUrl.startsWith('https:')) {
+          const win = window.open(safeUrl, '_blank', 'noopener,noreferrer');
+          if (!win) {
+            setPendingActionLink({ label: label || 'Link', url: safeUrl });
+            showToast(`Tap Open ${label || 'Link'} to launch.`);
+          } else {
+            setPendingActionLink(null);
+          }
+        } else {
+          // tel: / sms: deep links
+          setPendingActionLink({ label: label || 'Dialer', url: safeUrl });
+          try {
+            window.location.href = safeUrl;
+          } catch {
+            // Leave fallback link visible.
+          }
+        }
+      }
+      return { skipSpeak: false };
+    },
+    [clearWakeResumeTimer, handleToggleThemeQuick, showToast, speech, stopLiveMode]
+  );
+
   const sendAssistQuery = useCallback(
     async (rawText, kind = 'text') => {
       const query = String(rawText ?? '').trim();
@@ -418,6 +578,7 @@ export default function App() {
       setIsLoading(true);
       setStatusLabel('Thinking');
       setLatestPrompt(query);
+      setPendingActionLink(null);
 
       try {
         const result = await apiClient.sendAssistQuery(query, {
@@ -429,6 +590,9 @@ export default function App() {
         if (result.provider) setLastProvider(result.provider);
         setStatusLabel('Ready');
         setIsLoading(false);
+        const actionOutcome = result.clientAction
+          ? executeClientAction(result.clientAction)
+          : { skipSpeak: false };
         if (result.requiresConfirmation) {
           const confirmed = await apiClient.resolvePendingAction('confirm');
           setRequiresConfirmation(false);
@@ -454,13 +618,18 @@ export default function App() {
             meta: result.provider,
           });
           if (result.tasksChanged) fetchTasks();
-          await speech.speak(result.reply, {
-            force: kind === 'voice' || liveModeRef.current,
-          });
+          if (!actionOutcome.skipSpeak) {
+            await speech.speak(result.reply, {
+              force: kind === 'voice' || liveModeRef.current,
+              languageOverride: actionOutcome.languageOverride || null,
+            });
+          }
         }
         if (liveModeRef.current) {
           liveSilenceCountRef.current = 0;
           scheduleLiveResume(180);
+        } else if (wakeArmedRef.current) {
+          scheduleWakeResume(240);
         }
       } catch (err) {
         if (err instanceof GlideApiException && err.isNetwork) {
@@ -473,11 +642,27 @@ export default function App() {
         await speech.speak(msg, { force: liveModeRef.current });
         if (liveModeRef.current) {
           stopLiveMode({ silent: true });
+        } else if (wakeArmedRef.current) {
+          scheduleWakeResume(400);
         }
       }
     },
-    [apiClient, aiProvider, voiceSettings.language, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
+    [
+      apiClient,
+      aiProvider,
+      voiceSettings.language,
+      executeClientAction,
+      fetchTasks,
+      recordHistory,
+      scheduleLiveResume,
+      scheduleWakeResume,
+      setReplyState,
+      speech,
+      stopLiveMode,
+    ]
   );
+
+  sendAssistQueryRef.current = sendAssistQuery;
 
   async function handleCreateTask(title) {
     const cleaned = title.trim();
@@ -694,6 +879,8 @@ export default function App() {
   }
 
   function handleOpenVision(mode) {
+    clearWakeResumeTimer();
+    speech.stopWakeWordListening();
     stopLiveMode();
     pendingVisionModeRef.current = mode;
     setLastCameraCaption('');
@@ -847,12 +1034,114 @@ export default function App() {
 
   startLiveListenRef.current = startLiveListen;
 
+  const startWakeListen = useCallback(() => {
+    if (
+      !wakeArmedRef.current ||
+      liveModeRef.current ||
+      cameraModeRef.current ||
+      codeHelpOpenRef.current
+    ) {
+      return false;
+    }
+
+    const started = speech.startWakeWordListening({
+      onWake: (inlineCommand) => {
+        if (!wakeArmedRef.current) return;
+        setActiveTab('assist');
+        if (inlineCommand && inlineCommand.trim()) {
+          sendAssistQueryRef.current?.(inlineCommand, 'voice');
+          return;
+        }
+        setStatusLabel('Listening');
+        setMainMicActive(true);
+        setTimeout(() => {
+          if (!wakeArmedRef.current && !liveModeRef.current) return;
+          const ok = speech.startListening({
+            pauseMs: 950,
+            maxListenMs: 20000,
+            onFinal: (transcript) => {
+              setMainMicActive(false);
+              sendAssistQueryRef.current?.(transcript, 'voice');
+            },
+            onEnd: ({ submitted } = {}) => {
+              setMainMicActive(false);
+              if (!submitted) {
+                setStatusLabel('Ready');
+                if (wakeArmedRef.current) scheduleWakeResume(300);
+              }
+            },
+            onError: () => {
+              setMainMicActive(false);
+              setStatusLabel('Ready');
+              if (wakeArmedRef.current) scheduleWakeResume(500);
+            },
+          });
+          if (!ok) {
+            setMainMicActive(false);
+            setStatusLabel('Ready');
+            if (wakeArmedRef.current) scheduleWakeResume(600);
+          }
+        }, 160);
+      },
+      onError: (errCode) => {
+        disarmWakeWord({ silent: true });
+        const msg =
+          errCode === 'not-allowed' || errCode === 'service-not-allowed'
+            ? 'Microphone permission denied. Hey Glide AI stopped.'
+            : 'Wake word stopped because the microphone became unavailable.';
+        showToast(msg, true);
+      },
+    });
+    return started;
+  }, [disarmWakeWord, scheduleWakeResume, showToast, speech]);
+
+  startWakeListenRef.current = startWakeListen;
+
+  function handleToggleWakeWord() {
+    if (wakeArmedRef.current) {
+      disarmWakeWord();
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.wakeWord, '0');
+      } catch {
+        // Ignore storage errors.
+      }
+      showToast('Hey Glide AI turned off.');
+      return;
+    }
+
+    if (liveModeRef.current) {
+      stopLiveMode({ silent: true });
+    }
+    speech.stopSpeaking();
+    setActiveTab('assist');
+    wakeArmedRef.current = true;
+    const ok = startWakeListen();
+    if (!ok) {
+      wakeArmedRef.current = false;
+      const msg =
+        'Wake word needs browser speech recognition (Chrome or Edge).';
+      showToast(msg, true);
+      setReplyState(msg, { kind: 'error' });
+      return;
+    }
+    setIsWakeArmed(true);
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.wakeWord, '1');
+    } catch {
+      // Ignore storage errors.
+    }
+    showToast('Listening for "Hey Glide AI" while this tab is open.');
+  }
+
   function handleToggleLiveVoice() {
     if (liveModeRef.current) {
       stopLiveMode();
       showToast('Live Voice ended.');
+      if (wakeArmedRef.current) scheduleWakeResume(260);
       return;
     }
+    clearWakeResumeTimer();
+    speech.stopWakeWordListening();
     speech.stopSpeaking();
     setActiveTab('assist');
     liveModeRef.current = true;
@@ -898,10 +1187,12 @@ export default function App() {
       onEnd: () => {
         setMainMicActive(false);
         setStatusLabel((prev) => (prev === 'Listening' ? 'Ready' : prev));
+        if (wakeArmedRef.current) scheduleWakeResume(300);
       },
       onError: () => {
         setMainMicActive(false);
         setStatusLabel('Ready');
+        if (wakeArmedRef.current) scheduleWakeResume(500);
       },
     });
 
@@ -1205,10 +1496,14 @@ export default function App() {
               voiceLanguage={voiceSettings.language}
               isLoading={isLoading}
               isLiveMode={isLiveMode}
+              isWakeArmed={isWakeArmed}
+              pendingActionLink={pendingActionLink}
               backendConnected={backendConnected}
               onOrbClick={handleTapToTalk}
               onToggleLive={handleToggleLiveVoice}
+              onToggleWake={handleToggleWakeWord}
               onToggleLanguage={handleToggleLanguageQuick}
+              onDismissActionLink={() => setPendingActionLink(null)}
               onReplay={() => speech.speak(latestReply, { force: true })}
               onCopy={() => handleCopyText(latestReply)}
               onRetryConnection={loadInitialState}
@@ -1354,7 +1649,10 @@ export default function App() {
         onModeChange={handleCameraModeChange}
         onCapture={analyzeVisionFile}
         onPickGallery={handlePickGalleryFromCamera}
-        onClose={() => setCameraMode(null)}
+        onClose={() => {
+          setCameraMode(null);
+          if (wakeArmedRef.current) scheduleWakeResume(300);
+        }}
         onSpeak={(text) => speech.speak(text, { force: true })}
       />
 
@@ -1381,7 +1679,10 @@ export default function App() {
             reply: summary,
           });
         }}
-        onClose={() => setCodeHelpOpen(false)}
+        onClose={() => {
+          setCodeHelpOpen(false);
+          if (wakeArmedRef.current) scheduleWakeResume(300);
+        }}
       />
 
       <SettingsDialog
@@ -1390,6 +1691,8 @@ export default function App() {
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
         getVoicesForLanguage={speech.getVoicesForLanguage}
+        isWakeArmed={isWakeArmed}
+        onToggleWake={handleToggleWakeWord}
         initialAiProvider={aiProvider}
         initialHistoryRetention={historyRetention}
         initialHealth={lastHealth}

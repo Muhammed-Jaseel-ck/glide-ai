@@ -259,6 +259,55 @@ class GlideBackendTests(unittest.TestCase):
         # Health advertises ml-IN support
         self.assertIn("ml-IN", self.client.get("/health").json()["languages"])
 
+    def test_device_actions_deterministic_and_url_safety(self) -> None:
+        # Instant fast path (no LLM call needed)
+        with patch.object(glide_main, "_run_with_fallback") as mock_llm:
+            yt = self.client.post("/assist", json={"text": "open youtube"}).json()
+            self.assertEqual(yt["client_action"]["type"], "open_youtube")
+            self.assertEqual(yt["client_action"]["url"], "https://www.youtube.com")
+
+            yt_q = self.client.post(
+                "/assist", json={"text": "play malayalam songs on youtube"}
+            ).json()
+            self.assertEqual(yt_q["client_action"]["type"], "open_youtube")
+            self.assertIn("search_query=malayalam+songs", yt_q["client_action"]["url"])
+
+            maps = self.client.post(
+                "/assist", json={"text": "navigate to Kozhikode"}
+            ).json()
+            self.assertEqual(maps["client_action"]["type"], "open_maps")
+            self.assertIn("query=kozhikode", maps["client_action"]["url"].lower())
+
+            call_res = self.client.post(
+                "/assist", json={"text": "call +91 98765 43210"}
+            ).json()
+            self.assertEqual(call_res["client_action"]["type"], "open_dialer")
+            self.assertEqual(call_res["client_action"]["url"], "tel:+919876543210")
+
+            cam = self.client.post("/assist", json={"text": "open camera"}).json()
+            self.assertEqual(cam["client_action"]["type"], "open_camera_scene")
+            self.assertIsNone(cam["client_action"]["url"])
+
+            ml_yt = self.client.post(
+                "/assist", json={"text": "യൂട്യൂബ് തുറക്കൂ", "language": "ml-IN"}
+            ).json()
+            self.assertEqual(ml_yt["client_action"]["type"], "open_youtube")
+            self.assertEqual(ml_yt["language"], "ml-IN")
+
+            mock_llm.assert_not_called()
+
+        # Sanitizer strips non-digit injection characters
+        built_tel = glide_main._build_client_action("open_dialer", "123;rm -rf /")
+        self.assertEqual(built_tel["url"], "tel:123")
+
+        # Unknown/unsafe LLM actions are strictly rejected
+        parsed_unsafe = glide_main._parse_assist_output(
+            '{"reply":"Trying","intent":"device_action","action":"run_shell","target_text":"whoami"}'
+        )
+        self.assertEqual(parsed_unsafe.intent, "none")
+        self.assertIsNone(parsed_unsafe.action)
+        self.assertIsNone(glide_main._build_client_action("run_shell", "whoami"))
+
     def test_cooldowns_skip_depleted_provider_and_rate_limited_model(self) -> None:
         calls: list[str] = []
 
