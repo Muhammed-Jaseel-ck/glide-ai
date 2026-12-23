@@ -1256,11 +1256,9 @@ export default function App() {
     });
   }
 
-  function handleSaveSettings(newUrl, newVoice, newRetention, newAiProvider) {
-    const urlChanged = newUrl !== backendUrl;
+  function handleSaveSettings(newVoice, newRetention, newAiProvider) {
     const retentionChanged = newRetention && newRetention !== historyRetention;
     const providerChanged = newAiProvider && newAiProvider !== aiProvider;
-    setBackendUrl(newUrl);
     setVoiceSettings(newVoice);
 
     if (providerChanged) {
@@ -1274,7 +1272,6 @@ export default function App() {
     }
 
     try {
-      window.localStorage.setItem(STORAGE_KEYS.backendUrl, newUrl);
       window.localStorage.setItem(
         STORAGE_KEYS.voiceSettings,
         JSON.stringify(newVoice)
@@ -1290,12 +1287,6 @@ export default function App() {
       }
     } catch {
       // Ignore storage errors.
-    }
-
-    if (urlChanged) {
-      apiClient.setBaseUrl(newUrl);
-      setBackendConnected(false);
-      setLastHealth(null);
     }
 
     if (providerChanged) {
@@ -1487,17 +1478,11 @@ export default function App() {
               isLiveMode={isLiveMode}
               isWakeArmed={isWakeArmed}
               pendingActionLink={pendingActionLink}
-              backendConnected={backendConnected}
               onOrbClick={handleTapToTalk}
               onToggleLive={handleToggleLiveVoice}
               onToggleWake={handleToggleWakeWord}
               onToggleLanguage={handleToggleLanguageQuick}
               onDismissActionLink={() => setPendingActionLink(null)}
-              onRetryConnection={loadInitialState}
-              onOpenSettings={() => {
-                stopLiveMode();
-                setSettingsOpen(true);
-              }}
             />
 
             {(docBanner || confirmBanner) && (
@@ -1675,8 +1660,6 @@ export default function App() {
 
       <SettingsDialog
         open={settingsOpen}
-        initialUrl={backendUrl}
-        defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
         getVoicesForLanguage={speech.getVoicesForLanguage}
         isWakeArmed={isWakeArmed}
@@ -1690,7 +1673,6 @@ export default function App() {
           const found = THEMES.find((t) => t.id === newTheme);
           if (found) showToast(`${found.label} theme`);
         }}
-        onValidationError={(msg) => speech.speak(msg, { force: true })}
         onTestVoice={(multiplier, voiceName, language) =>
           speech.speak(getVoiceSampleText(language, multiplier), {
             force: true,

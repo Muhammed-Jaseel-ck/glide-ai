@@ -1,20 +1,15 @@
-import { AlertCircle, CheckCircle2, Volume2, Wifi, X } from 'lucide-react';
+import { Volume2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { GlideApiClient } from '../services/glideApiClient.js';
 import {
   AI_PROVIDER_OPTIONS,
   HISTORY_RETENTION_OPTIONS,
   THEMES,
   VOICE_LANGUAGE_OPTIONS,
-  cleanServerUrl,
   normalizeVoiceLanguage,
-  validateServerUrl,
 } from '../utils/glideModels.js';
 
 export function SettingsDialog({
   open,
-  initialUrl,
-  defaultUrl,
   initialVoiceSettings,
   getVoicesForLanguage,
   isWakeArmed = false,
@@ -26,19 +21,14 @@ export function SettingsDialog({
   onThemeChange,
   onSave,
   onTestVoice,
-  onValidationError,
   onClose,
 }) {
-  const [url, setUrl] = useState(initialUrl);
   const [voiceSettings, setVoiceSettings] = useState(initialVoiceSettings);
   const [aiProvider, setAiProvider] = useState(initialAiProvider);
   const [historyRetention, setHistoryRetention] = useState(
     initialHistoryRetention
   );
   const [health, setHealth] = useState(initialHealth);
-  const [testing, setTesting] = useState(false);
-  const [testError, setTestError] = useState(null);
-  const [urlError, setUrlError] = useState(null);
   const prevOpenRef = useRef(false);
 
   // Initialize form draft only when opening so background health refreshes never overwrite unsaved edits.
@@ -46,17 +36,12 @@ export function SettingsDialog({
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
-    setUrl(initialUrl);
     setVoiceSettings(initialVoiceSettings);
     setAiProvider(initialAiProvider);
     setHistoryRetention(initialHistoryRetention);
     setHealth(initialHealth);
-    setTesting(false);
-    setTestError(null);
-    setUrlError(null);
   }, [
     open,
-    initialUrl,
     initialVoiceSettings,
     initialAiProvider,
     initialHistoryRetention,
@@ -83,42 +68,9 @@ export function SettingsDialog({
 
   if (!open) return null;
 
-  async function handleTestConnection() {
-    const validation = validateServerUrl(url);
-    if (validation) {
-      setUrlError(validation);
-      setTestError(null);
-      onValidationError(validation);
-      return;
-    }
-
-    const cleaned = cleanServerUrl(url);
-    setUrlError(null);
-    setTestError(null);
-    setTesting(true);
-
-    try {
-      const probe = new GlideApiClient({ baseUrl: cleaned });
-      const status = await probe.checkHealth();
-      setHealth(status);
-    } catch (err) {
-      setHealth(null);
-      setTestError(err?.message || 'Could not reach that backend server.');
-    } finally {
-      setTesting(false);
-    }
-  }
-
   function handleSave() {
-    const validation = validateServerUrl(url);
-    if (validation) {
-      setUrlError(validation);
-      onValidationError(validation);
-      return;
-    }
-    const cleaned = cleanServerUrl(url);
     onClose();
-    onSave(cleaned, voiceSettings, historyRetention, aiProvider);
+    onSave(voiceSettings, historyRetention, aiProvider);
   }
 
   return (
@@ -225,101 +177,6 @@ export function SettingsDialog({
             Add DEEPSEEK_API_KEY in Render backend environment variables to enable DeepSeek.
           </div>
         )}
-
-        <hr className="modal-divider" />
-
-        <h3 className="section-label">Backend Server</h3>
-        <input
-          id="backend-url-input"
-          name="backendUrl"
-          type="url"
-          className={`field-input${urlError ? ' error' : ''}`}
-          value={url}
-          onChange={(e) => {
-            setUrl(e.target.value);
-            if (urlError) setUrlError(null);
-          }}
-          placeholder="https://glide-ai-backend.onrender.com"
-          aria-label="Backend server URL"
-          aria-invalid={Boolean(urlError)}
-        />
-        {urlError && (
-          <div className="field-error" role="alert">
-            {urlError}
-          </div>
-        )}
-
-        <div className="conn-test-row">
-          <button
-            type="button"
-            className="btn btn-outline"
-            style={{ minHeight: 38, fontSize: 13 }}
-            disabled={testing}
-            onClick={handleTestConnection}
-          >
-            {testing ? <span className="spinner" /> : <Wifi size={15} />}
-            {testing ? 'Testing…' : 'Test Connection'}
-          </button>
-          {health?.connected && (
-            <span className="conn-ok">
-              {health.latencyMs != null
-                ? `Online (${health.latencyMs} ms)`
-                : 'Online'}
-            </span>
-          )}
-        </div>
-
-        {testError && <div className="field-error">{testError}</div>}
-
-        {health &&
-          (health.groqConfigured !== null ||
-            health.geminiConfigured !== null ||
-            health.deepseekConfigured !== null) && (
-            <div className="provider-chips">
-              {health.geminiConfigured !== null && (
-                <span
-                  className={`provider-chip ${
-                    health.geminiConfigured ? 'ok' : 'warn'
-                  }`}
-                >
-                  {health.geminiConfigured ? (
-                    <CheckCircle2 size={12} />
-                  ) : (
-                    <AlertCircle size={12} />
-                  )}
-                  {health.geminiConfigured ? 'Gemini Ready' : 'Gemini Missing'}
-                </span>
-              )}
-              {health.deepseekConfigured !== null && (
-                <span
-                  className={`provider-chip ${
-                    health.deepseekConfigured ? 'ok' : 'warn'
-                  }`}
-                >
-                  {health.deepseekConfigured ? (
-                    <CheckCircle2 size={12} />
-                  ) : (
-                    <AlertCircle size={12} />
-                  )}
-                  {health.deepseekConfigured ? 'DeepSeek Ready' : 'DeepSeek Missing'}
-                </span>
-              )}
-              {health.groqConfigured !== null && (
-                <span
-                  className={`provider-chip ${
-                    health.groqConfigured ? 'ok' : 'warn'
-                  }`}
-                >
-                  {health.groqConfigured ? (
-                    <CheckCircle2 size={12} />
-                  ) : (
-                    <AlertCircle size={12} />
-                  )}
-                  {health.groqConfigured ? 'Groq Ready' : 'Groq Missing'}
-                </span>
-              )}
-            </div>
-          )}
 
         <hr className="modal-divider" />
 
@@ -528,16 +385,6 @@ export function SettingsDialog({
         </div>
 
         <div className="modal-actions">
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              setUrl(defaultUrl);
-              setUrlError(null);
-            }}
-          >
-            Reset
-          </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             Cancel
           </button>

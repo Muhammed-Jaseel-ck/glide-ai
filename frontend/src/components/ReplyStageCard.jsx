@@ -1,8 +1,6 @@
 import {
   ExternalLink,
   Radio,
-  RefreshCw,
-  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -23,14 +21,11 @@ export function ReplyStageCard({
   isLiveMode,
   isWakeArmed = false,
   pendingActionLink = null,
-  backendConnected,
   onOrbClick,
   onToggleLive,
   onToggleWake,
   onToggleLanguage,
   onDismissActionLink,
-  onRetryConnection,
-  onOpenSettings,
 }) {
   const isMalayalam = normalizeVoiceLanguage(voiceLanguage) === 'ml-IN';
   const isWelcome =
@@ -164,30 +159,6 @@ export function ReplyStageCard({
             <ExternalLink size={14} aria-hidden="true" />
             Open {pendingActionLink.label}
           </a>
-        )}
-
-        {!backendConnected && onRetryConnection && (
-          <button
-            type="button"
-            className="text-action-btn warn"
-            onClick={onRetryConnection}
-            aria-label="Retry connection to the Glide backend"
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            Retry
-          </button>
-        )}
-
-        {!backendConnected && onOpenSettings && (
-          <button
-            type="button"
-            className="text-action-btn"
-            onClick={onOpenSettings}
-            aria-label="Open backend server URL settings"
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            Server URL
-          </button>
         )}
       </div>
     </section>
