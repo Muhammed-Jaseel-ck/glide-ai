@@ -178,19 +178,19 @@ export class GlideApiClient {
     return normalizeAssist(data);
   }
 
-  async sendAssistQuery(text, { provider = 'auto' } = {}) {
+  async sendAssistQuery(text, { provider = 'auto', language = 'en-US' } = {}) {
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/assist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, provider }),
+        body: JSON.stringify({ text, provider, language }),
         signal,
       })
     );
     return normalizeAssist(data);
   }
 
-  async analyzeCode({ question, code, provider = 'auto' }) {
+  async analyzeCode({ question, code, provider = 'auto', language = 'en-US' }) {
     const cleanedCode = typeof code === 'string' ? code.trim() : '';
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/code-help'), {
@@ -200,6 +200,7 @@ export class GlideApiClient {
           question,
           code: cleanedCode.length === 0 ? null : cleanedCode,
           provider,
+          language,
         }),
         signal,
       })
@@ -207,10 +208,11 @@ export class GlideApiClient {
     return normalizeCodeHelp(data);
   }
 
-  async uploadDocument(file, { provider = 'auto' } = {}) {
+  async uploadDocument(file, { provider = 'auto', language = 'en-US' } = {}) {
     const formData = new FormData();
     formData.append('file', file, file.name);
     formData.append('provider', provider);
+    formData.append('language', language);
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/document'), {
         method: 'POST',
@@ -231,9 +233,10 @@ export class GlideApiClient {
     return String(data.reply ?? 'Active document removed.');
   }
 
-  async analyzeVision({ mode, file }) {
+  async analyzeVision({ mode, file, language = 'en-US' }) {
     const formData = new FormData();
     formData.append('mode', mode);
+    formData.append('language', language);
     formData.append('file', file, file.name || 'capture.jpg');
     const data = await this._runWithTimeout((signal) =>
       fetch(this._uri('/vision'), {

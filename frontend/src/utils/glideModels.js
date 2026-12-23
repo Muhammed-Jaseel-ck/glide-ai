@@ -21,6 +21,41 @@ export const AI_PROVIDER_OPTIONS = [
 
 export const DEFAULT_AI_PROVIDER = 'gemini';
 
+export const VOICE_LANGUAGE_OPTIONS = [
+  { id: 'en-US', label: 'English', shortLabel: 'EN', subtitle: 'English voice' },
+  { id: 'ml-IN', label: 'മലയാളം', shortLabel: 'ML', subtitle: 'Malayalam voice' },
+];
+
+export const DEFAULT_VOICE_LANGUAGE = 'en-US';
+
+export function normalizeVoiceLanguage(raw) {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (value.startsWith('ml') || value === 'malayalam') return 'ml-IN';
+  return 'en-US';
+}
+
+export function getVoiceLanguageOption(langId) {
+  const normalized = normalizeVoiceLanguage(langId);
+  return (
+    VOICE_LANGUAGE_OPTIONS.find((opt) => opt.id === normalized) ||
+    VOICE_LANGUAGE_OPTIONS[0]
+  );
+}
+
+export function getInitialReply(langId) {
+  if (normalizeVoiceLanguage(langId) === 'ml-IN') {
+    return 'മലയാളത്തിൽ സംസാരിക്കാൻ മൈക്ക് അമർത്തുക, അല്ലെങ്കിൽ താഴെയുള്ള ടൂൾ തിരഞ്ഞെടുക്കുക.';
+  }
+  return INITIAL_REPLY;
+}
+
+export function getVoiceSampleText(langId, multiplier = 1.0) {
+  if (normalizeVoiceLanguage(langId) === 'ml-IN') {
+    return `നമസ്കാരം, ഞാൻ ഗ്ലൈഡ് എ ഐ ആണ്. ${multiplier.toFixed(1)} മടങ്ങ് വേഗതയിലാണ് ഞാൻ മറുപടി പറയുക.`;
+  }
+  return `This is how Glide will read responses at ${multiplier.toFixed(1)} times speed.`;
+}
+
 export const HISTORY_RETENTION_OPTIONS = [
   { id: '1h', label: '1 hour', ms: 60 * 60 * 1000 },
   { id: '24h', label: '24 hours', ms: 24 * 60 * 60 * 1000 },
@@ -94,6 +129,7 @@ export const INITIAL_VOICE_SETTINGS = {
   autoSpeak: true,
   speechRateMultiplier: 1.0,
   voiceName: '',
+  language: DEFAULT_VOICE_LANGUAGE,
 };
 
 export function cleanTextForSpeech(text) {

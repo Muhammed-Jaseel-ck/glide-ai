@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cleanTextForSpeech } from '../utils/glideModels.js';
+import {
+  cleanTextForSpeech,
+  normalizeVoiceLanguage,
+} from '../utils/glideModels.js';
 
 function clampRate(multiplier) {
   return Math.min(1.8, Math.max(0.25, multiplier));
@@ -31,24 +34,40 @@ const PREMIUM_VOICE_HINTS = [
   'prabhat',
 ];
 
-function scoreVoice(voice) {
+const MALAYALAM_VOICE_HINTS = [
+  'midhun',
+  'sobhana',
+  'google',
+  'malayalam',
+  'മലയാളം',
+];
+
+function scoreVoice(voice, targetLanguage = 'en-US') {
   if (!voice) return -1000;
   const lang = String(voice.lang || '').toLowerCase();
   const name = String(voice.name || '').toLowerCase();
+  const target = normalizeVoiceLanguage(targetLanguage);
   let score = 0;
 
-  if (lang === 'en-us') score += 50;
-  else if (lang === 'en-gb') score += 45;
-  else if (lang === 'en-in') score += 44;
-  else if (lang.startsWith('en')) score += 35;
-  else score -= 40;
+  if (target === 'ml-IN') {
+    if (lang === 'ml-in') score += 80;
+    else if (lang.startsWith('ml')) score += 65;
+    else score -= 120;
+    if (MALAYALAM_VOICE_HINTS.some((hint) => name.includes(hint))) score += 55;
+  } else {
+    if (lang === 'en-us') score += 50;
+    else if (lang === 'en-gb') score += 45;
+    else if (lang === 'en-in') score += 44;
+    else if (lang.startsWith('en')) score += 35;
+    else score -= 40;
+    if (PREMIUM_VOICE_HINTS.some((hint) => name.includes(hint))) score += 45;
+  }
 
   if (name.includes('natural')) score += 120;
   if (name.includes('neural')) score += 110;
   if (name.includes('online')) score += 90;
   if (name.includes('google')) score += 85;
   if (name.includes('premium') || name.includes('enhanced')) score += 70;
-  if (PREMIUM_VOICE_HINTS.some((hint) => name.includes(hint))) score += 45;
 
   if (name.includes('espeak') || name.includes('compact') || name.includes('eloquence')) {
     score -= 80;
@@ -58,26 +77,46 @@ function scoreVoice(voice) {
   return score;
 }
 
-function getSortedEnglishVoices() {
+function getAllBrowserVoices() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   try {
-    const all = window.speechSynthesis.getVoices() || [];
-    const english = all.filter((v) => String(v.lang || '').toLowerCase().startsWith('en'));
-    const list = english.length > 0 ? english : all;
-    return [...list].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    return window.speechSynthesis.getVoices() || [];
   } catch {
     return [];
   }
 }
 
+function getSortedVoicesForLanguage(language = 'en-US', allVoices = null) {
+  const target = normalizeVoiceLanguage(language);
+  const all = allVoices ?? getAllBrowserVoices();
+  if (!all.length) return [];
+  const prefix = target === 'ml-IN' ? 'ml' : 'en';
+  const matched = all.filter((v) => String(v.lang || '').toLowerCase().startsWith(prefix));
+  if (target === 'ml-IN') {
+    return [...matched].sort((a, b) => scoreVoice(b, target) - scoreVoice(a, target));
+  }
+  const list = matched.length > 0 ? matched : all;
+  return [...list].sort((a, b) => scoreVoice(b, target) - scoreVoice(a, target));
+}
+
 export function useSpeech(voiceSettings) {
+  const activeLanguage = normalizeVoiceLanguage(voiceSettings?.language);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [recognizedWords, setRecognizedWords] = useState('');
-  const [availableVoices, setAvailableVoices] = useState(() => getSortedEnglishVoices());
+  const [allVoices, setAllVoices] = useState(() => getAllBrowserVoices());
+  const [availableVoices, setAvailableVoices] = useState(() =>
+    getSortedVoicesForLanguage(activeLanguage)
+  );
+  const [malayalamVoices, setMalayalamVoices] = useState(() =>
+    getSortedVoicesForLanguage('ml-IN')
+  );
 
   const voiceSettingsRef = useRef(voiceSettings);
   voiceSettingsRef.current = voiceSettings;
+
+  const allVoicesRef = useRef(allVoices);
+  allVoicesRef.current = allVoices;
 
   const voicesRef = useRef(availableVoices);
   voicesRef.current = availableVoices;
@@ -101,9 +140,14 @@ export function useSpeech(voiceSettings) {
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
     const refreshVoices = () => {
-      const sorted = getSortedEnglishVoices();
+      const browserVoices = getAllBrowserVoices();
+      setAllVoices(browserVoices);
+      allVoicesRef.current = browserVoices;
+      const lang = normalizeVoiceLanguage(voiceSettingsRef.current?.language);
+      const sorted = getSortedVoicesForLanguage(lang, browserVoices);
       setAvailableVoices(sorted);
       voicesRef.current = sorted;
+      setMalayalamVoices(getSortedVoicesForLanguage('ml-IN', browserVoices));
     };
     refreshVoices();
     const synth = window.speechSynthesis;
@@ -117,10 +161,21 @@ export function useSpeech(voiceSettings) {
     };
   }, []);
 
-  const pickBestVoice = useCallback(() => {
-    const list = voicesRef.current.length > 0 ? voicesRef.current : getSortedEnglishVoices();
+  useEffect(() => {
+    const sorted = getSortedVoicesForLanguage(activeLanguage, allVoicesRef.current);
+    setAvailableVoices(sorted);
+    voicesRef.current = sorted;
+  }, [activeLanguage, allVoices]);
+
+  const pickBestVoice = useCallback((language = null, preferredOverride = null) => {
+    const targetLang = normalizeVoiceLanguage(
+      language ?? voiceSettingsRef.current?.language
+    );
+    const list = getSortedVoicesForLanguage(targetLang, allVoicesRef.current);
     if (!list.length) return null;
-    const preferredName = String(voiceSettingsRef.current.voiceName || '').trim();
+    const preferredName = String(
+      preferredOverride ?? voiceSettingsRef.current?.voiceName ?? ''
+    ).trim();
     if (preferredName) {
       const match = list.find((v) => v.name === preferredName);
       if (match) return match;
@@ -176,7 +231,15 @@ export function useSpeech(voiceSettings) {
    * Resolves to `true` when playback finishes normally, or `false` if skipped/cancelled/unavailable.
    */
   const speak = useCallback(
-    async (text, { force = false, rateOverride = null, voiceNameOverride = null } = {}) => {
+    async (
+      text,
+      {
+        force = false,
+        rateOverride = null,
+        voiceNameOverride = null,
+        languageOverride = null,
+      } = {}
+    ) => {
       if (!force && !voiceSettingsRef.current.autoSpeak) return false;
       const cleaned = cleanTextForSpeech(text);
       if (!cleaned) return false;
@@ -206,21 +269,25 @@ export function useSpeech(voiceSettings) {
         };
 
         try {
-          const synth = window.speechSynthesis;
+          const hasMalayalamScript = /[\u0D00-\u0D7F]/.test(cleaned);
+          const targetLang = hasMalayalamScript
+            ? 'ml-IN'
+            : normalizeVoiceLanguage(
+                languageOverride ?? voiceSettingsRef.current?.language
+              );
+
+          const activeSynth = window.speechSynthesis;
           // Chrome/Android can leave speechSynthesis paused across tab switches.
-          if (synth.paused) synth.resume();
+          if (activeSynth.paused) activeSynth.resume();
 
           const utterance = new SpeechSynthesisUtterance(cleaned);
-          const list = voicesRef.current.length > 0 ? voicesRef.current : getSortedEnglishVoices();
-          const chosenVoice = voiceNameOverride
-            ? list.find((v) => v.name === voiceNameOverride) || pickBestVoice()
-            : pickBestVoice();
+          const chosenVoice = pickBestVoice(targetLang, voiceNameOverride);
 
           if (chosenVoice) {
             utterance.voice = chosenVoice;
-            utterance.lang = chosenVoice.lang || 'en-US';
+            utterance.lang = chosenVoice.lang || targetLang;
           } else {
-            utterance.lang = 'en-US';
+            utterance.lang = targetLang;
           }
 
           const rate = clampRate(
@@ -238,16 +305,17 @@ export function useSpeech(voiceSettings) {
 
           // Safety timer in case mobile/desktop browsers drop utterance.onend.
           const wordCount = cleaned.split(/\s+/).length;
+          const msPerWord = targetLang === 'ml-IN' ? 760 : 480;
           const maxDurationMs = Math.max(
             4500,
-            Math.round((wordCount * 480) / Math.max(0.6, rate)) + 3500
+            Math.round((wordCount * msPerWord) / Math.max(0.6, rate)) + 3500
           );
           speakFallbackTimerRef.current = setTimeout(() => {
             finish(true);
           }, maxDurationMs);
 
           setIsSpeaking(true);
-          synth.speak(utterance);
+          activeSynth.speak(utterance);
         } catch {
           finish(false);
         }
@@ -321,7 +389,15 @@ export function useSpeech(voiceSettings) {
   }, [finalizeSession]);
 
   const startListening = useCallback(
-    ({ onResult, onFinal, onEnd, onError, pauseMs = 1050, maxListenMs = 30000 } = {}) => {
+    ({
+      onResult,
+      onFinal,
+      onEnd,
+      onError,
+      pauseMs = 1050,
+      maxListenMs = 30000,
+      languageOverride = null,
+    } = {}) => {
       const SpeechRecognition = getSpeechRecognitionCtor();
       if (!SpeechRecognition) {
         return false;
@@ -339,7 +415,9 @@ export function useSpeech(voiceSettings) {
       setRecognizedWords('');
 
       const recognition = new SpeechRecognition();
-      recognition.lang = 'en-US';
+      recognition.lang = normalizeVoiceLanguage(
+        languageOverride ?? voiceSettingsRef.current?.language
+      );
       recognition.interimResults = true;
       recognition.continuous = true;
       recognition.maxAlternatives = 1;
@@ -409,11 +487,18 @@ export function useSpeech(voiceSettings) {
     };
   }, [finalizeSession, stopSpeaking]);
 
+  const getVoicesForLanguage = useCallback(
+    (language) => getSortedVoicesForLanguage(language, allVoicesRef.current),
+    []
+  );
+
   return {
     isSpeaking,
     isListening,
     recognizedWords,
     availableVoices,
+    hasMalayalamVoice: malayalamVoices.length > 0,
+    getVoicesForLanguage,
     speechSupported: Boolean(getSpeechRecognitionCtor()),
     speak,
     stopSpeaking,

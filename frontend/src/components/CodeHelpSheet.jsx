@@ -22,6 +22,7 @@ export function CodeHelpSheet({
   open,
   apiClient,
   aiProvider = 'gemini',
+  voiceLanguage = 'en-US',
   activeDocName,
   onSpeak,
   onStopSpeaking,
@@ -168,6 +169,7 @@ export function CodeHelpSheet({
         question: trimmedQuestion,
         code,
         provider: aiProvider,
+        language: voiceLanguage,
       });
       setSpokenSummary(result.spokenSummary);
       setCodeFix(result.codeFix);

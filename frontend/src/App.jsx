@@ -29,7 +29,10 @@ import {
   THEMES,
   cleanServerUrl,
   friendlyProvider,
+  getInitialReply,
   getRetentionOption,
+  getVoiceSampleText,
+  normalizeVoiceLanguage,
   pruneHistoryEntries,
   validateServerUrl,
 } from './utils/glideModels.js';
@@ -103,6 +106,7 @@ function loadStoredVoiceSettings() {
           ? Math.min(1.5, Math.max(0.6, rate))
           : 1.0,
         voiceName: typeof parsed?.voiceName === 'string' ? parsed.voiceName : '',
+        language: normalizeVoiceLanguage(parsed?.language),
       };
     }
   } catch {
@@ -123,7 +127,9 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [statusLabel, setStatusLabel] = useState('Ready');
   const [latestPrompt, setLatestPrompt] = useState(null);
-  const [latestReply, setLatestReply] = useState(INITIAL_REPLY);
+  const [latestReply, setLatestReply] = useState(() =>
+    getInitialReply(loadStoredVoiceSettings().language)
+  );
   const [lastProvider, setLastProvider] = useState(null);
 
   const [activeDocument, setActiveDocument] = useState(null);
@@ -416,6 +422,7 @@ export default function App() {
       try {
         const result = await apiClient.sendAssistQuery(query, {
           provider: aiProvider,
+          language: voiceSettings.language,
         });
         setBackendConnected(true);
         setLatestReply(result.reply);
@@ -469,7 +476,7 @@ export default function App() {
         }
       }
     },
-    [apiClient, aiProvider, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
+    [apiClient, aiProvider, voiceSettings.language, fetchTasks, recordHistory, scheduleLiveResume, setReplyState, speech, stopLiveMode]
   );
 
   async function handleCreateTask(title) {
@@ -640,6 +647,7 @@ export default function App() {
     try {
       const result = await apiClient.uploadDocument(file, {
         provider: aiProvider,
+        language: voiceSettings.language,
       });
       setBackendConnected(true);
       setActiveDocument(result.document);
@@ -729,7 +737,11 @@ export default function App() {
       setLatestPrompt(promptLabel);
 
       try {
-        const reply = await apiClient.analyzeVision({ mode: activeMode, file });
+        const reply = await apiClient.analyzeVision({
+          mode: activeMode,
+          file,
+          language: voiceSettings.language,
+        });
         setBackendConnected(true);
         setLatestReply(reply);
         setLastCameraCaption(reply);
@@ -753,7 +765,7 @@ export default function App() {
         await speech.speak(msg, { force: keepCameraOpen });
       }
     },
-    [apiClient, recordHistory, setReplyState, speech]
+    [apiClient, voiceSettings.language, recordHistory, setReplyState, speech]
   );
 
   async function handleImageSelected(e) {
@@ -911,6 +923,46 @@ export default function App() {
     await sendAssistQuery(cleaned, 'text');
   }
 
+  function handleToggleLanguageQuick() {
+    const nextLang =
+      normalizeVoiceLanguage(voiceSettings.language) === 'ml-IN'
+        ? 'en-US'
+        : 'ml-IN';
+    const nextVoice = {
+      ...voiceSettings,
+      language: nextLang,
+      voiceName: '',
+    };
+    setVoiceSettings(nextVoice);
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.voiceSettings,
+        JSON.stringify(nextVoice)
+      );
+    } catch {
+      // Ignore storage errors.
+    }
+    if (
+      !latestPrompt &&
+      (latestReply === INITIAL_REPLY ||
+        latestReply === getInitialReply('ml-IN'))
+    ) {
+      setLatestReply(getInitialReply(nextLang));
+    }
+    const isMl = nextLang === 'ml-IN';
+    showToast(
+      isMl
+        ? speech.hasMalayalamVoice
+          ? 'Malayalam voice enabled.'
+          : 'Malayalam mode on (text + mic).'
+        : 'English voice enabled.'
+    );
+    speech.speak(isMl ? 'നമസ്കാരം' : 'English voice enabled.', {
+      force: true,
+      languageOverride: nextLang,
+    });
+  }
+
   function handleSaveSettings(newUrl, newVoice, newRetention, newAiProvider) {
     const urlChanged = newUrl !== backendUrl;
     const retentionChanged = newRetention && newRetention !== historyRetention;
@@ -965,10 +1017,22 @@ export default function App() {
     } else {
       showToast('Settings saved.');
     }
-    speech.speak('Settings saved. Checking connection.', {
-      force: true,
-      rateOverride: newVoice.speechRateMultiplier,
-    });
+    const isMl = normalizeVoiceLanguage(newVoice.language) === 'ml-IN';
+    if (
+      !latestPrompt &&
+      (latestReply === INITIAL_REPLY ||
+        latestReply === getInitialReply('ml-IN'))
+    ) {
+      setLatestReply(getInitialReply(newVoice.language));
+    }
+    speech.speak(
+      isMl ? 'സെറ്റിംഗുകൾ സേവ് ചെയ്തു.' : 'Settings saved. Checking connection.',
+      {
+        force: true,
+        rateOverride: newVoice.speechRateMultiplier,
+        languageOverride: newVoice.language,
+      }
+    );
     setTimeout(() => loadInitialState(), 0);
   }
 
@@ -1138,11 +1202,13 @@ export default function App() {
               recognizedWords={speech.recognizedWords}
               lastProvider={lastProvider}
               selectedProvider={aiProvider}
+              voiceLanguage={voiceSettings.language}
               isLoading={isLoading}
               isLiveMode={isLiveMode}
               backendConnected={backendConnected}
               onOrbClick={handleTapToTalk}
               onToggleLive={handleToggleLiveVoice}
+              onToggleLanguage={handleToggleLanguageQuick}
               onReplay={() => speech.speak(latestReply, { force: true })}
               onCopy={() => handleCopyText(latestReply)}
               onRetryConnection={loadInitialState}
@@ -1296,6 +1362,7 @@ export default function App() {
         open={codeHelpOpen}
         apiClient={apiClient}
         aiProvider={aiProvider}
+        voiceLanguage={voiceSettings.language}
         activeDocName={activeDocument?.name ?? null}
         onSpeak={(text) => speech.speak(text)}
         onStopSpeaking={speech.stopSpeaking}
@@ -1322,7 +1389,7 @@ export default function App() {
         initialUrl={backendUrl}
         defaultUrl={DEFAULT_BACKEND_URL}
         initialVoiceSettings={voiceSettings}
-        availableVoices={speech.availableVoices}
+        getVoicesForLanguage={speech.getVoicesForLanguage}
         initialAiProvider={aiProvider}
         initialHistoryRetention={historyRetention}
         initialHealth={lastHealth}
@@ -1333,15 +1400,13 @@ export default function App() {
           if (found) showToast(`${found.label} theme`);
         }}
         onValidationError={(msg) => speech.speak(msg, { force: true })}
-        onTestVoice={(multiplier, voiceName) =>
-          speech.speak(
-            `This is how Glide will read responses at ${multiplier.toFixed(1)} times speed.`,
-            {
-              force: true,
-              rateOverride: multiplier,
-              voiceNameOverride: voiceName || null,
-            }
-          )
+        onTestVoice={(multiplier, voiceName, language) =>
+          speech.speak(getVoiceSampleText(language, multiplier), {
+            force: true,
+            rateOverride: multiplier,
+            voiceNameOverride: voiceName || null,
+            languageOverride: language || null,
+          })
         }
         onSave={handleSaveSettings}
         onClose={() => setSettingsOpen(false)}

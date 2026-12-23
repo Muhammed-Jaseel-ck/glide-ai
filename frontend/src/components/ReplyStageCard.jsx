@@ -5,7 +5,12 @@ import {
   SlidersHorizontal,
   Volume2,
 } from 'lucide-react';
-import { INITIAL_REPLY, friendlyProvider } from '../utils/glideModels.js';
+import {
+  INITIAL_REPLY,
+  friendlyProvider,
+  getInitialReply,
+  normalizeVoiceLanguage,
+} from '../utils/glideModels.js';
 import { VoiceOrb } from './VoiceOrb.jsx';
 
 export function ReplyStageCard({
@@ -16,18 +21,24 @@ export function ReplyStageCard({
   recognizedWords,
   lastProvider,
   selectedProvider,
+  voiceLanguage = 'en-US',
   isLoading,
   isLiveMode,
   backendConnected,
   onOrbClick,
   onToggleLive,
+  onToggleLanguage,
   onReplay,
   onCopy,
   onRetryConnection,
   onOpenSettings,
 }) {
   const providerBadge = friendlyProvider(lastProvider || selectedProvider);
-  const isWelcome = latestReply === INITIAL_REPLY && !latestPrompt;
+  const isMalayalam = normalizeVoiceLanguage(voiceLanguage) === 'ml-IN';
+  const isWelcome =
+    (latestReply === INITIAL_REPLY ||
+      latestReply === getInitialReply('ml-IN')) &&
+    !latestPrompt;
   const isLong = latestReply.length > 180;
 
   return (
@@ -57,15 +68,39 @@ export function ReplyStageCard({
             {providerBadge}
           </button>
         )}
+        {onToggleLanguage && (
+          <button
+            type="button"
+            className={`hero-provider-tag hero-lang-tag${isMalayalam ? ' active' : ''}`}
+            onClick={onToggleLanguage}
+            aria-pressed={isMalayalam}
+            aria-label={
+              isMalayalam
+                ? 'Malayalam voice active. Tap to switch to English'
+                : 'English voice active. Tap to switch to Malayalam'
+            }
+            title={
+              isMalayalam
+                ? 'Switch voice to English'
+                : 'Switch voice to Malayalam (മലയാളം)'
+            }
+          >
+            {isMalayalam ? 'മലയാളം' : 'EN'}
+          </button>
+        )}
       </div>
 
       {voiceState === 'listening' && (
         <div className="hero-transcript" aria-live="polite">
           {recognizedWords
             ? `"${recognizedWords}"`
-            : isLiveMode
-              ? 'Live listening… speak naturally.'
-              : 'Listening… speak naturally.'}
+            : isMalayalam
+              ? isLiveMode
+                ? 'കേൾക്കുന്നു… മലയാളത്തിൽ സംസാരിക്കൂ.'
+                : 'മലയാളത്തിൽ സംസാരിക്കൂ…'
+              : isLiveMode
+                ? 'Live listening… speak naturally.'
+                : 'Listening… speak naturally.'}
         </div>
       )}
 

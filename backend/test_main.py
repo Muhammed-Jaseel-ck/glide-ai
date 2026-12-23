@@ -213,6 +213,52 @@ class GlideBackendTests(unittest.TestCase):
         res = self.client.post("/tasks", json={"title": "   "})
         self.assertEqual(res.status_code, 400)
 
+    def test_malayalam_assist_prompt_task_match_and_clean_speech(self) -> None:
+        # clean_for_speech preserves Malayalam Unicode script intact
+        ml_text = "**നമസ്കാരം** `സുഹൃത്തേ`, എങ്ങനെ സഹായിക്കാം?"
+        cleaned = glide_main.clean_for_speech(ml_text)
+        self.assertEqual(cleaned, "നമസ്കാരം സുഹൃത്തേ, എങ്ങനെ സഹായിക്കാം?")
+
+        # Language normalization and script detection
+        self.assertEqual(glide_main._resolve_response_language("ml-IN", "hello"), "ml-IN")
+        self.assertEqual(glide_main._resolve_response_language("en-US", "സുഖമാണോ"), "ml-IN")
+        self.assertEqual(glide_main._resolve_response_language("en-US", "hello"), "en-US")
+
+        # Malayalam task creation and Unicode matching deletion
+        self.client.post("/tasks", json={"title": "ചായ കുടിക്കാൻ"})
+        matched = glide_main._find_matching_tasks("ചായ")
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(matched[0]["title"], "ചായ കുടിക്കാൻ")
+
+        captured: dict = {}
+
+        def fake_run(_groq, _gemini, sys_prompt, _usr_prompt, **_kwargs):
+            captured["sys_prompt"] = sys_prompt
+            return (
+                glide_main.AssistModelOutput(
+                    reply="ചായ കുടിക്കാൻ എന്ന ടാസ്ക് ഡിലീറ്റ് ചെയ്തു.",
+                    intent="delete_task",
+                    target_text="ചായ",
+                ),
+                "gemini:gemini-3.5-flash-lite",
+            )
+
+        with patch.object(glide_main, "_run_with_fallback", side_effect=fake_run):
+            res = self.client.post(
+                "/assist",
+                json={"text": "ചായ ടാസ്ക് ഡിലീറ്റ് ചെയ്യൂ", "language": "ml-IN"},
+            )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["language"], "ml-IN")
+        self.assertTrue(body["action_executed"])
+        self.assertIn("Malayalam", captured["sys_prompt"])
+        self.assertIn("മലയാളം", body["reply"] + captured["sys_prompt"])
+        self.assertEqual(len(self.client.get("/tasks").json()["tasks"]), 0)
+
+        # Health advertises ml-IN support
+        self.assertIn("ml-IN", self.client.get("/health").json()["languages"])
+
     def test_cooldowns_skip_depleted_provider_and_rate_limited_model(self) -> None:
         calls: list[str] = []
 

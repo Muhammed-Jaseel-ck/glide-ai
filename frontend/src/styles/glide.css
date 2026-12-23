@@ -689,6 +689,26 @@ textarea:focus-visible {
   color: var(--ink);
 }
 
+.hero-lang-tag.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.lang-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.voice-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--warning);
+}
+
 .hero-prompt {
   margin-top: 14px;
   max-width: 540px;

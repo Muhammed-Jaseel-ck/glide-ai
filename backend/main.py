@@ -95,6 +95,10 @@ class AssistRequest(BaseModel):
         default="auto",
         description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
     )
+    language: Optional[str] = Field(
+        default="en-US",
+        description="Preferred voice/response language: 'en-US' or 'ml-IN'.",
+    )
 
 
 class CreateTaskRequest(BaseModel):
@@ -133,6 +137,10 @@ class CodeHelpRequest(BaseModel):
     provider: Optional[Literal["auto", "gemini", "deepseek", "groq"]] = Field(
         default="auto",
         description="Preferred AI provider: 'auto', 'gemini', 'deepseek', or 'groq'.",
+    )
+    language: Optional[str] = Field(
+        default="en-US",
+        description="Preferred voice/response language: 'en-US' or 'ml-IN'.",
     )
 
 
@@ -623,8 +631,32 @@ def _call_gemini_json(
     return parser(_safe_gemini_text(response))
 
 
+_MALAYALAM_CHAR_RE = re.compile(r"[\u0D00-\u0D7F]")
+
+
+def _normalize_language(raw: Optional[str]) -> str:
+    value = (raw or "en-US").strip().lower()
+    if value.startswith("ml") or value == "malayalam":
+        return "ml-IN"
+    return "en-US"
+
+
+def _contains_malayalam(text: str) -> bool:
+    return bool(_MALAYALAM_CHAR_RE.search(text or ""))
+
+
+def _resolve_response_language(preferred: Optional[str], user_text: str = "") -> str:
+    if _normalize_language(preferred) == "ml-IN" or _contains_malayalam(user_text):
+        return "ml-IN"
+    return "en-US"
+
+
 def _call_groq_assist(
-    system_prompt: str, user_prompt: str, groq_key: str
+    system_prompt: str,
+    user_prompt: str,
+    groq_key: str,
+    *,
+    max_tokens: int = 220,
 ) -> AssistModelOutput:
     return _call_groq_json(
         system_prompt,
@@ -632,7 +664,7 @@ def _call_groq_assist(
         groq_key,
         _parse_assist_output,
         temperature=0.4,
-        max_tokens=220,
+        max_tokens=max_tokens,
     )
 
 
@@ -643,9 +675,22 @@ _PLAIN_ASSIST_SYSTEM_PROMPT = (
     "asterisks, hashtags, backticks, underscores, bullet lists, or emojis."
 )
 
+_PLAIN_ASSIST_SYSTEM_PROMPT_ML = (
+    "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
+    "Answer the user directly in 1 to 3 clear, natural spoken Malayalam sentences using Malayalam script (മലയാളം). "
+    "Output plain spoken Malayalam only. Never return JSON, braces, field names, markdown, "
+    "asterisks, hashtags, backticks, underscores, bullet lists, or emojis."
+)
+
 
 def _call_gemini_assist(
-    system_prompt: str, user_prompt: str, gemini_key: str
+    system_prompt: str,
+    user_prompt: str,
+    gemini_key: str,
+    *,
+    max_tokens: int = 220,
+    plain_prompt: str = _PLAIN_ASSIST_SYSTEM_PROMPT,
+    plain_max_tokens: int = 180,
 ) -> AssistModelOutput:
     try:
         # Use JSON mode directly (skips slow schema rejections and cuts round trips).
@@ -656,7 +701,7 @@ def _call_gemini_assist(
                 system_instruction=system_prompt,
                 response_mime_type="application/json",
                 temperature=0.4,
-                max_output_tokens=220,
+                max_output_tokens=max_tokens,
             ),
             fast_thinking=True,
         )
@@ -669,10 +714,10 @@ def _call_gemini_assist(
             json_exc,
         )
         raw_plain = _call_gemini_text(
-            _PLAIN_ASSIST_SYSTEM_PROMPT,
+            plain_prompt,
             user_prompt,
             gemini_key,
-            max_output_tokens=180,
+            max_output_tokens=plain_max_tokens,
         )
         # Defensive unwrap in case the model still emits a JSON object.
         try:
@@ -789,7 +834,13 @@ def _call_deepseek_text(
 
 
 def _call_deepseek_assist(
-    system_prompt: str, user_prompt: str, deepseek_key: str
+    system_prompt: str,
+    user_prompt: str,
+    deepseek_key: str,
+    *,
+    max_tokens: int = 220,
+    plain_prompt: Optional[str] = None,
+    plain_max_tokens: int = 180,
 ) -> AssistModelOutput:
     try:
         raw = _call_deepseek_raw(
@@ -798,7 +849,7 @@ def _call_deepseek_assist(
             deepseek_key,
             json_mode=True,
             temperature=0.4,
-            max_tokens=220,
+            max_tokens=max_tokens,
         )
         return _parse_assist_output(raw)
     except Exception as json_exc:
@@ -809,12 +860,12 @@ def _call_deepseek_assist(
             json_exc,
         )
         raw_plain = _call_deepseek_raw(
-            _PLAIN_ASSIST_SYSTEM_PROMPT,
+            plain_prompt or _PLAIN_ASSIST_SYSTEM_PROMPT,
             user_prompt,
             deepseek_key,
             json_mode=False,
             temperature=0.4,
-            max_tokens=180,
+            max_tokens=plain_max_tokens,
         )
         try:
             return _parse_assist_output(raw_plain)
@@ -963,22 +1014,48 @@ def _call_gemini_text(
 
 
 def summarize_document_for_speech(
-    filename: str, text: str, preferred_provider: Optional[str] = "auto"
+    filename: str,
+    text: str,
+    preferred_provider: Optional[str] = "auto",
+    language: Optional[str] = "en-US",
 ) -> str:
     groq_key, gemini_key, deepseek_key = _get_api_keys()
     pref = _normalize_provider(preferred_provider)
+    lang = _normalize_language(language)
     excerpt = text[:MAX_DOC_CONTEXT_CHARS]
-    system_prompt = (
-        "You are Glide AI, an assistant for blind and low-vision users. "
-        "Summarize the provided document in exactly 3 concise sentences suitable for spoken audio. "
-        "Do not use markdown symbols, bullet points, asterisks, hashtags, or formatting characters."
-    )
+    if lang == "ml-IN":
+        system_prompt = (
+            "You are Glide AI, an assistant for blind and low-vision users. "
+            "Summarize the provided document in exactly 3 concise sentences in natural spoken Malayalam script (മലയാളം) "
+            "suitable for text-to-speech audio. Do not use markdown symbols, bullet points, asterisks, hashtags, or formatting characters."
+        )
+        max_out = 440
+    else:
+        system_prompt = (
+            "You are Glide AI, an assistant for blind and low-vision users. "
+            "Summarize the provided document in exactly 3 concise sentences suitable for spoken audio. "
+            "Do not use markdown symbols, bullet points, asterisks, hashtags, or formatting characters."
+        )
+        max_out = 240
     user_prompt = f"Document filename: {filename}\n\nDocument content:\n{excerpt}"
 
     providers = {
-        "gemini": (gemini_key, _call_gemini_text),
-        "deepseek": (deepseek_key, _call_deepseek_text),
-        "groq": (groq_key, _call_groq_text),
+        "gemini": (
+            gemini_key,
+            lambda sp, up, key: _call_gemini_text(
+                sp, up, key, max_output_tokens=max_out
+            ),
+        ),
+        "deepseek": (
+            deepseek_key,
+            lambda sp, up, key: _call_deepseek_text(
+                sp, up, key, max_tokens=max_out
+            ),
+        ),
+        "groq": (
+            groq_key,
+            lambda sp, up, key: _call_groq_text(sp, up, key, max_tokens=max_out),
+        ),
     }
     order_map = {
         "auto": ["gemini", "deepseek", "groq"],
@@ -1045,10 +1122,15 @@ def _find_matching_tasks(target_text: Optional[str]) -> list[dict]:
     if substring:
         return substring
 
+    # Split on whitespace and strip punctuation so Malayalam combining marks stay intact.
+    raw_tokens = [
+        re.sub(r"[\.,!?;:\"'`()\[\]{}<>|/\\]+", "", tok).strip()
+        for tok in query.split()
+    ]
     tokens = [
         tok
-        for tok in re.findall(r"[a-z0-9]+", query)
-        if tok not in _TASK_STOP_WORDS and len(tok) > 1
+        for tok in raw_tokens
+        if tok and tok not in _TASK_STOP_WORDS and len(tok) > 1
     ]
     if not tokens:
         return []
@@ -1070,10 +1152,16 @@ def _delete_tasks_by_ids(
     task_ids: list[int],
     action_type: str = "delete_task",
     titles: Optional[list[str]] = None,
+    language: str = "en-US",
 ) -> dict:
+    is_ml = _normalize_language(language) == "ml-IN"
     if not task_ids:
         return {
-            "reply": "No matching tasks remained to delete.",
+            "reply": (
+                "ഡിലീറ്റ് ചെയ്യാൻ ടാസ്കുകളൊന്നും കണ്ടെത്തിയില്ല."
+                if is_ml
+                else "No matching tasks remained to delete."
+            ),
             "requires_confirmation": False,
             "pending_description": None,
             "action_executed": False,
@@ -1092,11 +1180,19 @@ def _delete_tasks_by_ids(
         deleted_count = cursor.rowcount
 
     if action_type == "clear_completed":
-        noun = "task" if deleted_count == 1 else "tasks"
-        reply = f"Cleared {deleted_count} completed {noun}."
+        if is_ml:
+            reply = f"പൂർത്തിയായ {deleted_count} ടാസ്കുകൾ നീക്കം ചെയ്തു."
+        else:
+            noun = "task" if deleted_count == 1 else "tasks"
+            reply = f"Cleared {deleted_count} completed {noun}."
     else:
         title_list = titles or []
-        if deleted_count == 1 and len(title_list) == 1:
+        if is_ml:
+            if deleted_count == 1 and len(title_list) == 1:
+                reply = f"{title_list[0]} എന്ന ടാസ്ക് ഡിലീറ്റ് ചെയ്തു."
+            else:
+                reply = f"{deleted_count} ടാസ്കുകൾ ഡിലീറ്റ് ചെയ്തു."
+        elif deleted_count == 1 and len(title_list) == 1:
             reply = f"Deleted task {title_list[0]}."
         else:
             noun = "task" if deleted_count == 1 else "tasks"
@@ -1113,7 +1209,9 @@ def _delete_tasks_by_ids(
     }
 
 
-def _delete_tasks_immediately(matched_tasks: list[dict]) -> dict:
+def _delete_tasks_immediately(
+    matched_tasks: list[dict], language: str = "en-US"
+) -> dict:
     global PENDING_ACTION
     with _state_lock:
         PENDING_ACTION = None
@@ -1121,11 +1219,13 @@ def _delete_tasks_immediately(matched_tasks: list[dict]) -> dict:
         task_ids=[t["id"] for t in matched_tasks],
         action_type="delete_task",
         titles=[t["title"] for t in matched_tasks],
+        language=language,
     )
 
 
-def _clear_completed_immediately() -> dict:
+def _clear_completed_immediately(language: str = "en-US") -> dict:
     global PENDING_ACTION
+    is_ml = _normalize_language(language) == "ml-IN"
     with get_db_connection() as conn:
         rows = conn.execute(
             "SELECT id, title, completed, created_at FROM tasks WHERE completed = 1 ORDER BY id DESC"
@@ -1136,7 +1236,11 @@ def _clear_completed_immediately() -> dict:
 
     if not rows:
         return {
-            "reply": "There are no completed tasks to clear.",
+            "reply": (
+                "പൂർത്തിയായ ടാസ്കുകളൊന്നുമില്ല."
+                if is_ml
+                else "There are no completed tasks to clear."
+            ),
             "requires_confirmation": False,
             "pending_description": None,
             "action_executed": False,
@@ -1148,6 +1252,7 @@ def _clear_completed_immediately() -> dict:
     return _delete_tasks_by_ids(
         task_ids=[r["id"] for r in rows],
         action_type="clear_completed",
+        language=language,
     )
 
 
@@ -1244,6 +1349,7 @@ def health_check() -> dict:
             "deepseek": DEEPSEEK_MODEL,
             "groq": GROQ_MODEL,
         },
+        "languages": ["en-US", "ml-IN"],
         "task_counts": _get_task_counts(),
     }
 
@@ -1357,22 +1463,41 @@ def assist(request: AssistRequest) -> dict:
             return _execute_pending_action()
 
     doc_name, doc_text = _get_active_document_snapshot()
+    response_lang = _resolve_response_language(request.language, user_text)
+    is_ml = response_lang == "ml-IN"
 
-    system_prompt = (
-        "You are Glide AI, a friendly, helpful, blind-accessible voice assistant powered by Gemini. "
-        "Always reply directly to whatever the user asks—questions, conversation, advice, coding, math, "
-        "daily help, or commands—in clear, natural spoken English. Never leave the reply blank. "
-        "Keep every answer concise (1 to 3 clear sentences unless the user asks for detail) and optimized "
-        "for text-to-speech audio. Never use markdown symbols such as asterisks, hashtags, backticks, "
-        "underscores, emojis, or bullet lists. "
-        "Always reply with a valid JSON object containing these keys: "
-        '"reply" (concise spoken string), '
-        '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
-        '"target_text" (short task title for add_task, search text for delete_task, or null), and '
-        '"new_task" (same short task title when intent is add_task, otherwise null). '
-        "No confirmation is needed to delete tasks or clear completed tasks: when the user asks to delete a task "
-        'or clear completed tasks, set intent to "delete_task" or "clear_completed" and set target_text appropriately.'
-    )
+    if is_ml:
+        system_prompt = (
+            "You are Glide AI, a friendly, helpful, blind-accessible voice assistant. "
+            "Always reply directly to whatever the user asks—questions, conversation, advice, coding, math, "
+            "daily help, or commands—in clear, natural spoken Malayalam using Malayalam script (മലയാളം). "
+            "Understand Malayalam, Manglish (Malayalam written in English letters), and English input seamlessly. "
+            "Never leave the reply blank. Keep every answer concise (1 to 3 clear spoken sentences unless asked for detail) "
+            "and optimized for text-to-speech audio. Never use markdown symbols such as asterisks, hashtags, backticks, "
+            "underscores, emojis, or bullet lists. "
+            "Always reply with a valid JSON object using English keys: "
+            '"reply" (concise spoken Malayalam string in മലയാളം script), '
+            '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
+            '"target_text" (short task title for add_task, search text for delete_task, or null), and '
+            '"new_task" (same short task title when intent is add_task, otherwise null). '
+            "No confirmation is needed to delete tasks or clear completed tasks."
+        )
+    else:
+        system_prompt = (
+            "You are Glide AI, a friendly, helpful, blind-accessible voice assistant powered by Gemini. "
+            "Always reply directly to whatever the user asks—questions, conversation, advice, coding, math, "
+            "daily help, or commands—in clear, natural spoken English. Never leave the reply blank. "
+            "Keep every answer concise (1 to 3 clear sentences unless the user asks for detail) and optimized "
+            "for text-to-speech audio. Never use markdown symbols such as asterisks, hashtags, backticks, "
+            "underscores, emojis, or bullet lists. "
+            "Always reply with a valid JSON object containing these keys: "
+            '"reply" (concise spoken string), '
+            '"intent" (one of "add_task", "delete_task", "clear_completed", or "none"), '
+            '"target_text" (short task title for add_task, search text for delete_task, or null), and '
+            '"new_task" (same short task title when intent is add_task, otherwise null). '
+            "No confirmation is needed to delete tasks or clear completed tasks: when the user asks to delete a task "
+            'or clear completed tasks, set intent to "delete_task" or "clear_completed" and set target_text appropriately.'
+        )
 
     if doc_name and doc_text:
         context_block = doc_text[:MAX_DOC_CONTEXT_CHARS]
@@ -1384,12 +1509,40 @@ def assist(request: AssistRequest) -> dict:
     else:
         user_prompt = f"User request: {user_text}"
 
+    if is_ml:
+        # Malayalam Unicode requires ~2.5-3x more tokens than English.
+        assist_max_tokens = 440
+        plain_max_tokens = 340
+        gemini_fn = lambda sp, up, key: _call_gemini_assist(
+            sp,
+            up,
+            key,
+            max_tokens=assist_max_tokens,
+            plain_prompt=_PLAIN_ASSIST_SYSTEM_PROMPT_ML,
+            plain_max_tokens=plain_max_tokens,
+        )
+        deepseek_fn = lambda sp, up, key: _call_deepseek_assist(
+            sp,
+            up,
+            key,
+            max_tokens=assist_max_tokens,
+            plain_prompt=_PLAIN_ASSIST_SYSTEM_PROMPT_ML,
+            plain_max_tokens=plain_max_tokens,
+        )
+        groq_fn = lambda sp, up, key: _call_groq_assist(
+            sp, up, key, max_tokens=assist_max_tokens
+        )
+    else:
+        gemini_fn = _call_gemini_assist
+        deepseek_fn = _call_deepseek_assist
+        groq_fn = _call_groq_assist
+
     raw_result, provider_used = _run_with_fallback(
-        _call_groq_assist,
-        _call_gemini_assist,
+        groq_fn,
+        gemini_fn,
         system_prompt,
         user_prompt,
-        deepseek_fn=_call_deepseek_assist,
+        deepseek_fn=deepseek_fn,
         preferred_provider=request.provider,
     )
     result: AssistModelOutput = raw_result  # type: ignore[assignment]
@@ -1398,21 +1551,28 @@ def assist(request: AssistRequest) -> dict:
         matched = _find_matching_tasks(result.target_text or user_text)
         if not matched:
             return {
-                "reply": "I could not find a matching task to delete.",
+                "reply": (
+                    "ഡിലീറ്റ് ചെയ്യാൻ പൊരുത്തപ്പെടുന്ന ടാസ്ക് കണ്ടെത്താനായില്ല."
+                    if is_ml
+                    else "I could not find a matching task to delete."
+                ),
                 "requires_confirmation": False,
                 "pending_description": None,
                 "action_executed": False,
                 "tasks_changed": False,
                 "new_task": None,
                 "task": None,
+                "language": response_lang,
                 "provider": provider_used,
             }
-        deleted = _delete_tasks_immediately(matched)
+        deleted = _delete_tasks_immediately(matched, language=response_lang)
+        deleted["language"] = response_lang
         deleted["provider"] = provider_used
         return deleted
 
     if result.intent == "clear_completed":
-        cleared = _clear_completed_immediately()
+        cleared = _clear_completed_immediately(language=response_lang)
+        cleared["language"] = response_lang
         cleared["provider"] = provider_used
         return cleared
 
@@ -1433,6 +1593,7 @@ def assist(request: AssistRequest) -> dict:
         "requires_confirmation": False,
         "pending_description": None,
         "tasks_changed": created_task is not None,
+        "language": response_lang,
         "provider": provider_used,
     }
 
@@ -1450,17 +1611,31 @@ def code_help(request: CodeHelpRequest) -> dict:
         code_input = doc_text.strip()
         source_name = doc_name or "active document"
 
-    system_prompt = (
-        "You are Glide AI Coding Copilot for blind and low-vision developers. "
-        "Reply strictly with a valid JSON object containing exactly two keys: "
-        '"spoken_summary" and "code_fix". '
-        'For "spoken_summary", write plain spoken English with zero markdown symbols, zero code fences, '
-        "and no raw punctuation dumps like reading brackets or semicolons aloud. "
-        "Structure spoken_summary strictly into 4 short spoken parts labeled cleanly as: "
-        "Scope or File: ... Function: ... Issue: ... Fix: ... "
-        'For "code_fix", provide only the clean corrected code snippet without markdown fences, '
-        "or an empty string if no code change is needed."
-    )
+    response_lang = _resolve_response_language(request.language, question)
+    if response_lang == "ml-IN":
+        system_prompt = (
+            "You are Glide AI Coding Copilot for blind and low-vision developers. "
+            "Reply strictly with a valid JSON object containing exactly two English keys: "
+            '"spoken_summary" and "code_fix". '
+            'For "spoken_summary", write clear, natural spoken Malayalam script (മലയാളം) with zero markdown symbols, '
+            "zero code fences, and no raw punctuation dumps. "
+            "Structure spoken_summary strictly into 4 short spoken parts using these English labels so the UI parses them cleanly: "
+            "Scope or File: ... Function: ... Issue: ... Fix: ... "
+            'For "code_fix", provide only the clean corrected code snippet without markdown fences, '
+            "or an empty string if no code change is needed."
+        )
+    else:
+        system_prompt = (
+            "You are Glide AI Coding Copilot for blind and low-vision developers. "
+            "Reply strictly with a valid JSON object containing exactly two keys: "
+            '"spoken_summary" and "code_fix". '
+            'For "spoken_summary", write plain spoken English with zero markdown symbols, zero code fences, '
+            "and no raw punctuation dumps like reading brackets or semicolons aloud. "
+            "Structure spoken_summary strictly into 4 short spoken parts labeled cleanly as: "
+            "Scope or File: ... Function: ... Issue: ... Fix: ... "
+            'For "code_fix", provide only the clean corrected code snippet without markdown fences, '
+            "or an empty string if no code change is needed."
+        )
 
     if code_input:
         user_prompt = (
@@ -1497,6 +1672,7 @@ def code_help(request: CodeHelpRequest) -> dict:
 async def upload_document(
     file: UploadFile = File(...),
     provider: str = Form("auto"),
+    language: str = Form("en-US"),
 ) -> dict:
     file_bytes = await file.read(MAX_DOCUMENT_BYTES + 1)
     if not file_bytes:
@@ -1518,7 +1694,10 @@ async def upload_document(
     _set_active_document(filename, extracted_text)
 
     summary = summarize_document_for_speech(
-        filename, extracted_text, preferred_provider=provider
+        filename,
+        extracted_text,
+        preferred_provider=provider,
+        language=language,
     )
     return {
         "document_name": filename,
@@ -1543,6 +1722,7 @@ def clear_document() -> dict:
 async def analyze_vision(
     file: UploadFile = File(...),
     mode: str = Form("scene"),
+    language: str = Form("en-US"),
 ) -> dict:
     normalized_mode = mode.strip().lower()
     if normalized_mode not in ("scene", "ocr"):
@@ -1569,11 +1749,26 @@ async def analyze_vision(
 
     mime_type = detect_image_mime_type(image_bytes, file.filename, file.content_type)
 
+    is_ml = _normalize_language(language) == "ml-IN"
     if normalized_mode == "scene":
+        if is_ml:
+            prompt = (
+                "Describe this image for a blind or low-vision user in clear, concise spoken Malayalam script (മലയാളം). "
+                "Mention the setting, main objects, people, spatial layout (left, center, right), and any obstacles or hazards. "
+                "Do not use any markdown symbols or bullet points."
+            )
+        else:
+            prompt = (
+                "Describe this image for a blind or low-vision user in clear, concise spoken sentences. "
+                "Mention the setting, main objects, people, spatial layout using left, center, and right, "
+                "any obstacles or hazards, and important details. Do not use any markdown symbols or bullet points."
+            )
+    elif is_ml:
         prompt = (
-            "Describe this image for a blind or low-vision user in clear, concise spoken sentences. "
-            "Mention the setting, main objects, people, spatial layout using left, center, and right, "
-            "any obstacles or hazards, and important details. Do not use any markdown symbols or bullet points."
+            "Read all visible text in this image accurately in natural reading order for spoken audio. "
+            "Keep any Malayalam text in Malayalam script and any English text readable naturally. "
+            "Output plain speech with no markdown symbols, asterisks, or formatting. "
+            "If there is no readable text in the image, say so clearly in Malayalam (മലയാളം)."
         )
     else:
         prompt = (
@@ -1599,11 +1794,16 @@ async def analyze_vision(
 
     reply_text = clean_for_speech(_safe_gemini_text(response))
     if not reply_text:
-        reply_text = "I could not detect anything clear in that image."
+        reply_text = (
+            "ഈ ചിത്രത്തിൽ വ്യക്തമായ വിവരങ്ങൾ കണ്ടെത്താനായില്ല."
+            if is_ml
+            else "I could not detect anything clear in that image."
+        )
 
     return {
         "mode": normalized_mode,
         "mime_type": mime_type,
         "model": model_used,
+        "language": "ml-IN" if is_ml else "en-US",
         "reply": reply_text,
     }
