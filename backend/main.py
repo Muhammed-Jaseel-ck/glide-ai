@@ -1898,9 +1898,14 @@ def assist(request: AssistRequest) -> dict:
         preferred_provider=request.provider,
     )
     result: AssistModelOutput = raw_result  # type: ignore[assignment]
-    final_lang = (
-        "ml-IN" if (is_ml or _contains_malayalam(result.reply)) else "en-US"
-    )
+    if is_auto:
+        # In auto mode, pick TTS voice language from the actual reply script so
+        # English replies to phonetically transcribed Malayalam input use an English voice.
+        final_lang = "ml-IN" if _contains_malayalam(result.reply) else "en-US"
+    else:
+        final_lang = (
+            "ml-IN" if (is_ml or _contains_malayalam(result.reply)) else "en-US"
+        )
     final_is_ml = final_lang == "ml-IN"
 
     if result.intent == "delete_task":

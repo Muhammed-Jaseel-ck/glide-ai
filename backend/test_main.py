@@ -261,6 +261,24 @@ class GlideBackendTests(unittest.TestCase):
         # Health advertises ml-IN support
         self.assertIn("ml-IN", self.client.get("/health").json()["languages"])
 
+        # Auto mode with Malayalam-script input but English reply tags language as en-US
+        with patch.object(
+            glide_main,
+            "_run_with_fallback",
+            return_value=(
+                glide_main.AssistModelOutput(
+                    reply="The capital of France is Paris.", intent="none"
+                ),
+                "gemini:gemini-3.5-flash-lite",
+            ),
+        ):
+            auto_en = self.client.post(
+                "/assist",
+                json={"text": "വാട്ട് ഈസ് ദി ക്യാപിറ്റൽ ഓഫ് ഫ്രാൻസ്", "language": "auto"},
+            )
+        self.assertEqual(auto_en.status_code, 200)
+        self.assertEqual(auto_en.json()["language"], "en-US")
+
     def test_device_actions_deterministic_and_url_safety(self) -> None:
         # Instant fast path (no LLM call needed)
         with patch.object(glide_main, "_run_with_fallback") as mock_llm:
