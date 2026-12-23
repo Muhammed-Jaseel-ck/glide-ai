@@ -16,12 +16,18 @@ class GlideBackendTests(unittest.TestCase):
         glide_main.init_db()
         glide_main._set_active_document(None, "")
         glide_main._cancel_pending_action()
+        glide_main._gemini_model_cooldown_until.clear()
+        glide_main._gemini_thinking_unsupported.clear()
+        glide_main._provider_cooldown_until.clear()
         self.client = TestClient(glide_main.app)
 
     def tearDown(self) -> None:
         glide_main.DB_PATH = self._orig_db_path
         glide_main._set_active_document(None, "")
         glide_main._cancel_pending_action()
+        glide_main._gemini_model_cooldown_until.clear()
+        glide_main._gemini_thinking_unsupported.clear()
+        glide_main._provider_cooldown_until.clear()
         self._tmpdir.cleanup()
 
     def test_health_and_document_endpoints(self) -> None:
@@ -206,6 +212,97 @@ class GlideBackendTests(unittest.TestCase):
     def test_create_task_rejects_blank_title(self) -> None:
         res = self.client.post("/tasks", json={"title": "   "})
         self.assertEqual(res.status_code, 400)
+
+    def test_cooldowns_skip_depleted_provider_and_rate_limited_model(self) -> None:
+        calls: list[str] = []
+
+        def deepseek_402(_sys: str, _usr: str, _key: str):
+            calls.append("deepseek")
+            raise RuntimeError("HTTP 402: insufficient_balance_error")
+
+        def ok_gemini(_sys: str, _usr: str, _key: str):
+            calls.append("gemini")
+            return glide_main.AssistModelOutput(reply="Hello from Gemini!", intent="none")
+
+        def ok_groq(_sys: str, _usr: str, _key: str):
+            calls.append("groq")
+            return glide_main.AssistModelOutput(reply="Hello from Groq!", intent="none")
+
+        with patch.object(
+            glide_main, "_get_api_keys", return_value=("g-key", "gem-key", "ds-key")
+        ):
+            _, used1 = glide_main._run_with_fallback(
+                ok_groq,
+                ok_gemini,
+                "sys",
+                "hi",
+                deepseek_fn=deepseek_402,
+                preferred_provider="deepseek",
+            )
+            self.assertEqual(calls, ["deepseek", "gemini"])
+            self.assertTrue(used1.startswith("gemini:"))
+
+            # Second call skips DeepSeek immediately (cooled down after 402)
+            calls.clear()
+            _, used2 = glide_main._run_with_fallback(
+                ok_groq,
+                ok_gemini,
+                "sys",
+                "hi",
+                deepseek_fn=deepseek_402,
+                preferred_provider="deepseek",
+            )
+            self.assertEqual(calls, ["gemini"])
+            self.assertTrue(used2.startswith("gemini:"))
+
+        # Gemini 400 on thinking_config remembers unsupported model & 429 cools it down
+        seen_calls: list[tuple[str, bool]] = []
+
+        class FakeModels:
+            def generate_content(self, *, model, contents, config):
+                has_tc = config.thinking_config is not None
+                seen_calls.append((model, has_tc))
+                if model == "gemini-3.8-flash" and has_tc:
+                    raise RuntimeError("400 INVALID_ARGUMENT: thinking not supported")
+                if model == "gemini-3.8-flash":
+                    raise RuntimeError(
+                        "429 RESOURCE_EXHAUSTED retryDelay: '13879s'"
+                    )
+                return type("Resp", (), {"text": "ok"})()
+
+        class FakeClient:
+            models = FakeModels()
+
+        with (
+            patch.object(glide_main, "GEMINI_MODEL", "gemini-3.8-flash"),
+            patch.object(glide_main, "_get_gemini_client", return_value=FakeClient()),
+        ):
+            _, model1 = glide_main._generate_gemini_content(
+                "gem-key",
+                "hi",
+                glide_main.types.GenerateContentConfig(temperature=0.3),
+                fast_thinking=True,
+            )
+            self.assertEqual(model1, "gemini-3.5-flash-lite")
+            self.assertEqual(
+                seen_calls,
+                [
+                    ("gemini-3.8-flash", True),
+                    ("gemini-3.8-flash", False),
+                    ("gemini-3.5-flash-lite", True),
+                ],
+            )
+            self.assertIn("gemini-3.8-flash", glide_main._gemini_thinking_unsupported)
+
+            seen_calls.clear()
+            _, model2 = glide_main._generate_gemini_content(
+                "gem-key",
+                "hi again",
+                glide_main.types.GenerateContentConfig(temperature=0.3),
+                fast_thinking=True,
+            )
+            self.assertEqual(model2, "gemini-3.5-flash-lite")
+            self.assertEqual(seen_calls, [("gemini-3.5-flash-lite", True)])
 
 
 if __name__ == "__main__":

@@ -6,8 +6,7 @@ import os
 import re
 import sqlite3
 import threading
-import urllib.error
-import urllib.request
+import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal, Optional, TypeVar
@@ -59,6 +58,9 @@ _state_lock = threading.RLock()
 _gemini_clients: dict[str, genai.Client] = {}
 _groq_clients: dict[str, Groq] = {}
 _deepseek_http_client = httpx.Client(timeout=10.0)
+_gemini_model_cooldown_until: dict[str, float] = {}
+_gemini_thinking_unsupported: set[str] = set()
+_provider_cooldown_until: dict[str, float] = {}
 
 active_document: dict[str, Optional[str]] = {
     "name": None,
@@ -463,10 +465,43 @@ def _is_non_retryable_error(exc: Exception) -> bool:
             "429",
             "quota",
             "insufficient balance",
+            "insufficient_balance",
             "unauthorized",
             "api key",
         )
     )
+
+
+def _is_cooled_down(table: dict[str, float], key: str) -> bool:
+    with _state_lock:
+        return table.get(key, 0.0) > time.monotonic()
+
+
+def _set_cooldown(table: dict[str, float], key: str, seconds: float) -> None:
+    if seconds <= 0:
+        return
+    with _state_lock:
+        table[key] = time.monotonic() + seconds
+
+
+def _parse_retry_delay_seconds(msg: str, default: float = 120.0) -> float:
+    match = re.search(r"retrydelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s", msg)
+    if not match:
+        match = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", msg)
+    if not match:
+        return default
+    return max(30.0, min(900.0, float(match.group(1))))
+
+
+def _provider_cooldown_seconds(exc: Exception) -> float:
+    msg = str(exc).lower()
+    if "402" in msg or "insufficient balance" in msg or "insufficient_balance" in msg:
+        return 300.0
+    if "401" in msg or "403" in msg or "api key" in msg or "unauthorized" in msg:
+        return 180.0
+    if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
+        return _parse_retry_delay_seconds(msg, 120.0)
+    return 0.0
 
 
 def _call_groq_json(
@@ -508,13 +543,21 @@ def _generate_gemini_content(
     fast_thinking: bool = False,
 ):
     client = _get_gemini_client(gemini_key)
+    all_candidates = _candidate_gemini_models()
+    candidates = [
+        m for m in all_candidates if not _is_cooled_down(_gemini_model_cooldown_until, m)
+    ] or all_candidates
+
     last_exc: Optional[Exception] = None
-    for model_name in _candidate_gemini_models():
+    for model_name in candidates:
         attempt_cfg = config
         if fast_thinking and config.thinking_config is None:
-            tc = _fast_thinking_config(model_name)
-            if tc is not None:
-                attempt_cfg = config.model_copy(update={"thinking_config": tc})
+            with _state_lock:
+                skip_thinking = model_name in _gemini_thinking_unsupported
+            if not skip_thinking:
+                tc = _fast_thinking_config(model_name)
+                if tc is not None:
+                    attempt_cfg = config.model_copy(update={"thinking_config": tc})
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -528,6 +571,8 @@ def _generate_gemini_content(
                 attempt_cfg is not config
                 and ("thinking" in msg or "invalid argument" in msg or "400" in msg)
             ):
+                with _state_lock:
+                    _gemini_thinking_unsupported.add(model_name)
                 try:
                     response = client.models.generate_content(
                         model=model_name,
@@ -537,9 +582,18 @@ def _generate_gemini_content(
                     return response, model_name
                 except Exception as retry_exc:
                     exc = retry_exc
+                    msg = str(exc).lower()
             logger.warning("Gemini model %s failed: %s", model_name, exc)
             last_exc = exc
-            if _is_non_retryable_error(exc) and ("401" in msg or "403" in msg or "api key" in msg):
+            if "429" in msg or "quota" in msg or "resource_exhausted" in msg:
+                _set_cooldown(
+                    _gemini_model_cooldown_until,
+                    model_name,
+                    _parse_retry_delay_seconds(msg, 120.0),
+                )
+            elif "503" in msg or "unavailable" in msg or "high demand" in msg:
+                _set_cooldown(_gemini_model_cooldown_until, model_name, 30.0)
+            if "401" in msg or "403" in msg or "api key" in msg:
                 break
     raise last_exc or RuntimeError("All Gemini fallback models failed.")
 
@@ -843,9 +897,14 @@ def _run_with_fallback(
         "groq": ["groq", "gemini", "deepseek"],
     }
     order = order_map[pref]
+    ready_order = [
+        n for n in order if not _is_cooled_down(_provider_cooldown_until, n)
+    ]
+    cooled_order = [n for n in order if _is_cooled_down(_provider_cooldown_until, n)]
+    effective_order = ready_order + cooled_order
 
     errors: list[str] = []
-    for name in order:
+    for name in effective_order:
         entry = candidates.get(name)
         if entry is None:
             continue
@@ -855,6 +914,9 @@ def _run_with_fallback(
         try:
             return fn(system_prompt, user_prompt, key), label
         except Exception as exc:
+            cooldown_s = _provider_cooldown_seconds(exc)
+            if cooldown_s > 0:
+                _set_cooldown(_provider_cooldown_until, name, cooldown_s)
             logger.warning("%s call failed, attempting fallback: %s", name, exc)
             errors.append(f"{name} failed: {exc}")
 
