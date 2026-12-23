@@ -4,7 +4,6 @@ import {
   Code2,
   FileUp,
   Image as ImageIcon,
-  ScanText,
   X,
 } from 'lucide-react';
 import { useEffect } from 'react';
@@ -14,7 +13,6 @@ export function ActionTilesGrid({
   activeDocument,
   onReadDoc,
   onScene,
-  onReadText,
   onCodeHelp,
 }) {
   const tiles = [
@@ -36,15 +34,6 @@ export function ActionTilesGrid({
       color: 'var(--success)',
       Icon: Camera,
       onClick: onScene,
-    },
-    {
-      key: 'ocr',
-      label: 'Read Text',
-      subtitle: 'Scan & read',
-      ariaLabel: 'Read Text. Capture or choose a photo to read visible text aloud',
-      color: 'var(--warning)',
-      Icon: ScanText,
-      onClick: onReadText,
     },
     {
       key: 'code',

@@ -968,12 +968,12 @@ textarea:focus-visible {
 
 /* ============================================================================
    Clean Quick Action Tiles — ZERO Truncation on Any Phone
-   2x2 generous cards on mobile, 4-column sleek row on desktop
+   3 balanced columns on mobile and desktop
    ============================================================================ */
 .actions-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   width: 100%;
   max-width: 620px;
   margin-top: 4px;
@@ -981,9 +981,9 @@ textarea:focus-visible {
 
 @media (min-width: 680px) {
   .actions-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-width: 680px;
-    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: 580px;
+    gap: 12px;
   }
 }
 
@@ -994,7 +994,7 @@ textarea:focus-visible {
   align-items: flex-start;
   gap: 10px;
   width: 100%;
-  padding: 14px;
+  padding: 12px;
   border-radius: 18px;
   border: 1px solid var(--border);
   background: var(--surface);

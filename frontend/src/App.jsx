@@ -1,4 +1,4 @@
-import { ArrowUp, Mic, Moon, Settings, Square, Sun } from 'lucide-react';
+import { ArrowUp, Mic, Moon, Settings, Sun } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionTilesGrid } from './components/ActionTilesGrid.jsx';
 import { CodeHelpSheet } from './components/CodeHelpSheet.jsx';
@@ -1330,7 +1330,6 @@ export default function App() {
   }
 
   const isListeningMain = mainMicActive && speech.isListening;
-  const isAudioActive = speech.isSpeaking || speech.isListening || isLiveMode;
   const activeTaskCount = tasks.filter((t) => !t.completed).length;
 
   let voiceState = 'ready';
@@ -1469,16 +1468,6 @@ export default function App() {
           >
             <Settings size={18} />
           </button>
-
-          <button
-            type="button"
-            className={`stop-pill${isAudioActive ? ' active' : ''}`}
-            aria-label="Stop speaking immediately, or press Escape"
-            onClick={handleUniversalStop}
-          >
-            <Square size={12} fill="currentColor" aria-hidden="true" />
-            <span>Stop</span>
-          </button>
         </div>
       </header>
 
@@ -1493,8 +1482,6 @@ export default function App() {
               latestReply={latestReply}
               latestPrompt={latestPrompt}
               recognizedWords={speech.recognizedWords}
-              lastProvider={lastProvider}
-              selectedProvider={aiProvider}
               voiceLanguage={voiceSettings.language}
               isLoading={isLoading}
               isLiveMode={isLiveMode}
@@ -1506,8 +1493,6 @@ export default function App() {
               onToggleWake={handleToggleWakeWord}
               onToggleLanguage={handleToggleLanguageQuick}
               onDismissActionLink={() => setPendingActionLink(null)}
-              onReplay={() => speech.speak(latestReply, { force: true })}
-              onCopy={() => handleCopyText(latestReply)}
               onRetryConnection={loadInitialState}
               onOpenSettings={() => {
                 stopLiveMode();
@@ -1530,7 +1515,6 @@ export default function App() {
                 docInputRef.current?.click();
               }}
               onScene={() => handleOpenVision('scene')}
-              onReadText={() => handleOpenVision('ocr')}
               onCodeHelp={() => {
                 clearWakeResumeTimer();
                 speech.stopWakeWordListening();

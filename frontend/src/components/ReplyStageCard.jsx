@@ -1,15 +1,12 @@
 import {
-  Copy,
   ExternalLink,
   Radio,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
-  Volume2,
 } from 'lucide-react';
 import {
   INITIAL_REPLY,
-  friendlyProvider,
   getInitialReply,
   normalizeVoiceLanguage,
 } from '../utils/glideModels.js';
@@ -21,8 +18,6 @@ export function ReplyStageCard({
   latestReply,
   latestPrompt,
   recognizedWords,
-  lastProvider,
-  selectedProvider,
   voiceLanguage = 'en-US',
   isLoading,
   isLiveMode,
@@ -34,12 +29,9 @@ export function ReplyStageCard({
   onToggleWake,
   onToggleLanguage,
   onDismissActionLink,
-  onReplay,
-  onCopy,
   onRetryConnection,
   onOpenSettings,
 }) {
-  const providerBadge = friendlyProvider(lastProvider || selectedProvider);
   const isMalayalam = normalizeVoiceLanguage(voiceLanguage) === 'ml-IN';
   const isWelcome =
     (latestReply === INITIAL_REPLY ||
@@ -71,17 +63,6 @@ export function ReplyStageCard({
               : statusLabel}
         </span>
         {isLoading && <span className="spinner" aria-hidden="true" />}
-        {providerBadge && (
-          <button
-            type="button"
-            className="hero-provider-tag"
-            onClick={onOpenSettings}
-            aria-label={`AI model: ${providerBadge}. Tap to change model`}
-            title="Change AI model"
-          >
-            {providerBadge}
-          </button>
-        )}
         {onToggleLanguage && (
           <button
             type="button"
@@ -170,26 +151,6 @@ export function ReplyStageCard({
             <Radio size={14} aria-hidden="true" />
           )}
           {isLiveMode ? 'Live · End' : 'Live Voice'}
-        </button>
-
-        <button
-          type="button"
-          className="text-action-btn"
-          onClick={onReplay}
-          aria-label="Replay latest reply aloud"
-        >
-          <Volume2 size={14} aria-hidden="true" />
-          Replay
-        </button>
-
-        <button
-          type="button"
-          className="text-action-btn"
-          onClick={onCopy}
-          aria-label="Copy latest reply to clipboard"
-        >
-          <Copy size={14} aria-hidden="true" />
-          Copy
         </button>
 
         {pendingActionLink?.url && (

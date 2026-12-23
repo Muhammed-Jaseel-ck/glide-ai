@@ -14,7 +14,6 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import {
   countLines,
-  friendlyProvider,
   parseStructuredCodeSummary,
 } from '../utils/glideModels.js';
 
@@ -40,7 +39,6 @@ export function CodeHelpSheet({
   const [isDictating, setIsDictating] = useState(false);
   const [spokenSummary, setSpokenSummary] = useState('');
   const [codeFix, setCodeFix] = useState('');
-  const [lastProvider, setLastProvider] = useState(null);
   const [copied, setCopied] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -113,7 +111,6 @@ export function CodeHelpSheet({
     setLoadedFileName(null);
     setSpokenSummary('');
     setCodeFix('');
-    setLastProvider(null);
     setCopied(false);
   }
 
@@ -173,7 +170,6 @@ export function CodeHelpSheet({
       });
       setSpokenSummary(result.spokenSummary);
       setCodeFix(result.codeFix);
-      setLastProvider(result.provider);
       setIsAnalyzing(false);
       onResultRecorded(trimmedQuestion, result.spokenSummary);
       await onSpeak(result.spokenSummary);
@@ -206,7 +202,6 @@ export function CodeHelpSheet({
   const codeLines = countLines(code);
   const fixLines = countLines(codeFix);
   const structured = parseStructuredCodeSummary(spokenSummary);
-  const providerName = friendlyProvider(lastProvider);
 
   return (
     <div
@@ -353,9 +348,7 @@ export function CodeHelpSheet({
         {spokenSummary && (
           <div style={{ marginTop: 18 }}>
             <div className="modal-header" style={{ marginBottom: 8 }}>
-              <span className="code-label">
-                Diagnosis{providerName ? ` · ${providerName}` : ''}
-              </span>
+              <span className="code-label">Diagnosis</span>
               <button
                 type="button"
                 className="btn-ghost"
